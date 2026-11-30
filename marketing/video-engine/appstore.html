@@ -1,0 +1,53 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<script src="ugc/app.js"></script>
+<script src="ugc/face_mesh.js"></script>
+<script src="ugc/facescan.js"></script>
+<script src="ugc/face_r3.js"></script>
+<script src="ugc/facescan2.js"></script>
+<script src="ugc/noface.js"></script>
+<style>
+/* App Store screenshots: one page per shot (?i=0..5), laid out in CSS px; tools/appstore.cjs
+   renders it at each required size with deviceScaleFactor 3. The screens are the app's own
+   (ugc/app.js, ugc/facescan2.js); the person in the face scan is AI-generated sample data. */
+html,body{margin:0;width:100%;height:100%;overflow:hidden}
+.shot{position:absolute;inset:0;background:linear-gradient(180deg,#F8F2E8 0%,#F4EDE0 55%,#EEE3D3 100%);display:flex;flex-direction:column;align-items:center;font-family:'DM Sans',sans-serif;color:#1A1814}
+.cap{padding:7.2% 8% 0;text-align:center}
+.cap .k{font:500 11px 'JetBrains Mono',monospace;letter-spacing:2.2px;color:#A35848}
+.cap .h{font:400 38px/1.04 'Instrument Serif',serif;margin-top:10px;letter-spacing:-.2px}
+.cap .h em{font-style:italic;color:#A35848}
+.phone{position:relative;margin-top:5.5%;border-radius:58px;background:#E3DBCF;padding:9px;box-shadow:0 30px 60px rgba(70,42,28,.22),inset 0 0 0 1px rgba(26,24,20,.08)}
+.screen{position:relative;overflow:hidden;border-radius:50px;background:#F4EDE0}
+.screen .scr{transform-origin:0 0}
+.island{position:absolute;top:11px;left:50%;width:120px;height:35px;margin-left:-60px;background:#000;border-radius:20px;z-index:95}
+</style></head><body><div class="shot" id="shot"></div>
+<script>
+document.head.insertAdjacentHTML('beforeend', `<style>${APP_CSS}</style>`);
+const ANS = 'Your scan shows <b>some redness on both cheeks</b> and a little shine on your nose. The rest looks clear.<br><br><b>Morning:</b> a gentle gel cleanser, a niacinamide serum, then SPF 30+.<br><b>Night:</b> skip scrubs for now and use a fragrance-free moisturiser.<br><br>Take Day 3\'s photo to see if it\'s calming.';
+const SHOTS = [
+  { k: 'NEW · FACE SCAN', h: 'See your skin,<br><em>zone by zone.</em>', s: 'facemap2', st: { t: 0, mesh: 1,
+      levels: { right_cheek: 1, left_cheek: 1, nose: 1 }, rings: [[205, 1], [187, 1], [425, 1]],
+      labels: [
+        { zone: 'left_cheek', title: 'LEFT CHEEK', value: 'REDNESS · SOME', side: 'leading', y: .55 },
+        { zone: 'right_cheek', title: 'RIGHT CHEEK', value: 'REDNESS · SOME', side: 'trailing', y: .64 },
+        { zone: 'nose', title: 'NOSE & T-ZONE', value: 'SHINE · SOME', side: 'trailing', y: .36 },
+        { zone: 'forehead', title: 'FOREHEAD', value: 'CLEAR', side: 'leading', y: .14, clear: true },
+        { zone: 'chin', title: 'CHIN', value: 'CLEAR', side: 'leading', y: .86, clear: true }] } },
+  { k: 'FACE SCAN', h: 'A 15-second<br><em>head turn.</em>', s: 'sweep2', st: { step: 1, prog: 1.55, pan: 10, scan: .55, t: 1 } },
+  { k: 'YOUR GOALS', h: 'Tell it what you<br><em>want to improve.</em>', s: 'quiz2', st: { picked: [3, 2, 0], ready: true, t: 0 } },
+  { k: 'ASK SKINSTEL', h: 'Ask about<br><em>your own scan.</em>', s: 'askface', st: { th: 0, tag: true, q: 'How do I calm the redness my face scan shows?', answer: ANS, qTop: 120 } },
+  { k: 'SCAN ANY PRODUCT', h: 'See if it suits<br><em>your skin.</em>', s: 'verdict', st: { ring: 1 } },
+  { k: 'TRIGGERS', h: 'Find the ingredient<br><em>breaking you out.</em>', s: 'triggers', st: { bars: 1 } },
+];
+// Fits the 393x852 app screen into the phone so caption + phone fill the page.
+window.renderShot = async (i) => {
+  const s = SHOTS[i], W = innerWidth, H = innerHeight;
+  const sw = Math.min(W * .78, (H * .74) * 393 / 852), k = sw / 393, sh = 852 * k;
+  document.getElementById("shot").innerHTML = `<div class="cap"><div class="k">${s.k}</div><div class="h">${s.h}</div></div>
+    <div class="phone"><div class="screen" style="width:${sw}px;height:${sh}px">
+      <div class="scr" style="transform:scale(${k})">${SCREENS[s.s](s.st)}</div><div class="island" style="transform:scale(${k});transform-origin:50% 0"></div></div></div>`;
+  await Promise.all([...document.images].map(im => im.decode().catch(() => {})));
+  window.paintFaces && window.paintFaces(document.getElementById("shot"));
+};
+window.ready = Promise.all([document.fonts.ready, window.faceFonts]);
+</script></body></html>
