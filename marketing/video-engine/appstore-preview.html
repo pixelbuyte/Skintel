@@ -1,0 +1,89 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<script src="ugc/app.js"></script>
+<script src="ugc/face_mesh.js"></script>
+<script src="ugc/facescan.js"></script>
+<script src="ugc/face_r3.js"></script>
+<script src="ugc/facescan2.js"></script>
+<script src="ugc/noface.js"></script>
+<style>
+/* App Store app preview (886x1920 portrait, 30 fps): app screens only, full frame, no device,
+   hands or people (Apple's preview rules); touch hotspots only. Rendered by tools/appstore-preview.cjs. */
+html,body{margin:0;width:886px;height:1920px;overflow:hidden;background:#F4EDE0}
+#stage{position:absolute;left:0;top:0;width:393px;height:852px;transform:scale(2.2545);transform-origin:0 0;overflow:hidden}
+.layer{position:absolute;inset:0}
+.touch{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:rgba(26,24,20,.16);border:2px solid rgba(255,254,250,.9);z-index:90}
+#end{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:40px;background:linear-gradient(180deg,#F8F2E8,#EEE3D3);font-family:'DM Sans',sans-serif;color:#1A1814;text-align:center}
+#end img{width:240px;height:240px;border-radius:54px;box-shadow:0 30px 60px rgba(70,42,28,.25)}
+#end .w{font:400 150px/1 'Instrument Serif',serif}#end .w b{color:#A35848;font-weight:400}
+#end .t{font:400 64px/1.08 'Instrument Serif',serif;max-width:760px}#end .t em{color:#A35848}
+#end .d{font-size:30px;color:#6B6760;max-width:720px;line-height:1.4}
+</style></head><body><div id="stage"></div>
+<div id="end"><img src="icon.png" alt=""><div class="w">Skinstel<b>.</b></div><div class="t">See what your skin <em>is doing.</em></div><div class="d">Face scan's 7-day check and Ask Skinstel need a Skintel+ subscription. Sample data shown.</div></div>
+<script>
+document.head.insertAdjacentHTML('beforeend', `<style>${APP_CSS}</style>`);
+const clamp = x => Math.max(0, Math.min(1, x)), ease = x => { x = clamp(x); return 1 - Math.pow(1 - x, 3); }, e2 = x => { x = clamp(x); return x * x * (3 - 2 * x); };
+function typedHtml(html, t0, cps, u) { // reveal the visible characters of html progressively
+  let n = Math.max(0, Math.floor((u - t0) * cps)), out = '', i = 0;
+  while (i < html.length && n > 0) { if (html[i] === '<') { const j = html.indexOf('>', i); out += html.slice(i, j + 1); i = j + 1; } else { out += html[i++]; n--; } }
+  return out;
+}
+const ANS = 'Your scan shows <b>some redness on both cheeks</b> and a little shine on your nose. The rest looks clear.<br><br><b>Morning:</b> a gentle gel cleanser, a niacinamide serum, then SPF 30+.<br><b>Night:</b> skip scrubs for now and use a fragrance-free moisturiser.<br><br>Take Day 3\'s photo to see if it\'s calming.';
+window.DUR = 24;
+function frame(u) {
+  const L = []; let touch = null;
+  if (u < 1.4) { if (u >= .85 && u < 1.15) touch = [84, 268]; L.push({ s: 'facetoday', st: { t: u, tap: u >= .9 && u < 1.15 } }); return { L, touch }; }
+  if (u < 5.0) {
+    const w = u - 1.4, step = w < 1 ? 0 : w < 2 ? 1 : w < 3 ? 2 : 3;
+    const pan = step === 1 ? 16 * e2((w - 1) / .5) : step === 2 ? 16 - 32 * e2((w - 2) / .6) : step === 3 ? -16 * (1 - e2((w - 3) / .5)) : 0;
+    L.push({ s: 'sweep2', st: { step: Math.min(step, 3), prog: Math.min(w, 3), pan, scan: step < 3 ? (w % 1) : 1, t: u, done: step >= 3 }, op: ease((u - 1.4) / .3) });
+    return { L, touch };
+  }
+  if (u < 8.0) {
+    const picks = [[5.7, 3], [6.3, 2], [6.9, 0]], picked = picks.filter(([t0]) => u >= t0 + .12).map(p => p[1]);
+    const hot = (picks.find(([t0]) => u >= t0 - .05 && u < t0 + .12) || [])[1];
+    if (hot != null) touch = { 3: [76, 330], 2: [292, 282], 0: [70, 282] }[hot];
+    if (u >= 7.55 && u < 7.85) touch = [196, 760];
+    L.push({ s: 'quiz2', st: { picked, hot, ready: u >= 7.2, t: u }, op: ease((u - 5) / .3) });
+    return { L, touch };
+  }
+  if (u < 12.5) {
+    const lv = (t0, m) => m * ease((u - t0) / .45), a = t0 => clamp((u - t0) / .3);
+    const labels = [
+      { zone: 'left_cheek', title: 'LEFT CHEEK', value: 'REDNESS · SOME', side: 'leading', y: .55, alpha: a(9.1) },
+      { zone: 'right_cheek', title: 'RIGHT CHEEK', value: 'REDNESS · SOME', side: 'trailing', y: .64, alpha: a(8.7) },
+      { zone: 'nose', title: 'NOSE & T-ZONE', value: 'SHINE · SOME', side: 'trailing', y: .36, alpha: a(9.5) },
+      { zone: 'forehead', title: 'FOREHEAD', value: 'CLEAR', side: 'leading', y: .14, alpha: a(9.8), clear: true },
+      { zone: 'chin', title: 'CHIN', value: 'CLEAR', side: 'leading', y: .86, alpha: a(9.9), clear: true }];
+    if (u >= 12.0 && u < 12.35) touch = [150, 772];
+    L.push({ s: 'facemap2', st: { t: u, mesh: ease((u - 8) / .6), levels: { right_cheek: lv(8.7, 1), left_cheek: lv(9.1, 1), nose: lv(9.5, 1) },
+      labels, rings: [[205, a(8.9)], [187, a(9.0)], [425, a(9.3)]], scroll: 360 * e2((u - 10.6) / .8) }, op: ease((u - 8) / .35) });
+    return { L, touch };
+  }
+  if (u < 17.2) {
+    const q = 'How do I calm the redness my face scan shows?';
+    const st = { th: u, tag: true, input: u < 13.4 ? q : '', qTop: 120 };
+    if (u >= 13.25 && u < 13.45) touch = [349, 742];
+    if (u >= 13.4) st.q = q;
+    if (u >= 13.5 && u < 14.2) st.thinking = true;
+    if (u >= 14.2) st.answer = typedHtml(ANS, 14.2, 90, u);
+    L.push({ s: 'askface', st, op: ease((u - 12.5) / .35) });
+    return { L, touch };
+  }
+  if (u < 20.5) { L.push({ s: 'verdict', st: { ring: ease((u - 17.6) / 1.0) }, op: ease((u - 17.2) / .35) }); return { L, touch }; }
+  L.push({ s: 'triggers', st: { bars: ease((u - 20.9) / 1.0) }, op: ease((u - 20.5) / .35) });
+  return { L, touch };
+}
+const END = 22.4;
+window.render = async (t) => {
+  const end = document.getElementById('end'), stage = document.getElementById('stage');
+  if (t >= END) { stage.style.display = 'none'; end.style.display = 'flex'; end.style.opacity = ease((t - END) / .4); return; }
+  stage.style.display = 'block'; end.style.display = 'none';
+  const { L, touch } = frame(t);
+  stage.innerHTML = L.map((l, i) => `<div class="scr layer" style="z-index:${i + 1};opacity:${l.op == null ? 1 : l.op}">${SCREENS[l.s](l.st)}</div>`).join('')
+    + (touch ? `<div class="touch" style="left:${touch[0]}px;top:${touch[1]}px"></div>` : '');
+  await Promise.all([...stage.querySelectorAll('img')].map(i => i.decode().catch(() => {})));
+  window.paintFaces && window.paintFaces(stage);
+};
+window.ready = Promise.all([document.fonts.ready, window.faceFonts, ...[...document.images].map(i => i.decode().catch(() => {}))]);
+</script></body></html>
