@@ -1,0 +1,71 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  /* Faceless "text + routine" UGC (stock/build_ugc.py): the format DarkUGC ranks top for skincare apps
+     (Thea 7.1M, Skan 6.4M / 2.1M): one block of text over an everyday routine clip, then the app on screen.
+     Clips show hands only, so nobody is presented as a user. Transparent: render-alpha.mjs ugc <name>. */
+  @font-face { font-family: "TikTok Sans"; font-weight: 700; src: url("./fonts/TikTokSans-700.ttf"); }
+  @font-face { font-family: "TikTok Sans"; font-weight: 800; src: url("./fonts/TikTokSans-800.ttf"); }
+  html, body { margin: 0; background: transparent !important; }
+  #stage { position: relative; width: 1080px; height: 1920px; overflow: hidden; font-family: "TikTok Sans", sans-serif; }
+  /* TikTok "classic": white with a thin black outline, the way creators type it. */
+  .classic { position: absolute; left: 80px; right: 80px; top: 300px; color: #fff; font-weight: 700; font-size: 56px; line-height: 1.22;
+             text-shadow: -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000, 0 0 8px rgba(0,0,0,.45); }
+  .classic.center { text-align: center; }
+  /* TikTok "background": black on a white box, for the line over the app. */
+  .box { position: absolute; left: 70px; right: 70px; top: 230px; text-align: center; }
+  .box span { display: inline; background: #fff; color: #111; font-weight: 800; font-size: 58px; line-height: 1.42; padding: 6px 18px;
+              border-radius: 14px; box-decoration-break: clone; -webkit-box-decoration-break: clone; box-shadow: 0 3px 14px rgba(0,0,0,.35); }
+  .low { top: 1330px; }
+  html.print #stage { background: #8FA3A0; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script src="./engine.js"></script>
+<script>
+const E = window.__E, $ = id => document.getElementById(id);
+// name: [duration, [start, end, style, html]…]. style: classic | classic center | box | box low.
+// Times match UGC in stock/build_ugc.py (routine clip first, then the app).
+const ADS = {
+  'yes-girl': [9.5, [
+    [0.0, 5.5, 'classic', 'yesss girl<br>– drink more water<br>– try different products<br>– stop touching your face<br>– cut out sugar<br><br>but no matter what, you’ll always break out'],
+    [5.5, 9.5, 'box', 'until you check what’s actually IN your products&nbsp;😭'],
+    [7.2, 9.5, 'box low', 'it’s called Skinstel. comment SKINSTEL for the link&nbsp;👇'],
+  ]],
+  'damaged': [9.5, [
+    [0.0, 5.5, 'classic center', 'name a skincare product you bought that ended up breaking you out&nbsp;👇'],
+    [5.5, 9.5, 'box', 'this app lines up your bad days with what you used&nbsp;🔎'],
+    [7.2, 9.5, 'box low', 'it’s called Skinstel. comment SKINSTEL&nbsp;👇'],
+  ]],
+  'twice-a-day': [9.5, [
+    [0.0, 5.5, 'classic center', 'i promise i wash my face twice a day… why does my skin still look like this?!'],
+    [5.5, 9.5, 'box', 'it’s usually not your cleanser. it’s what your products have in common&nbsp;🔎'],
+    [7.2, 9.5, 'box low', 'it’s called Skinstel. comment SKINSTEL for the link&nbsp;👇'],
+  ]],
+};
+const q = new URLSearchParams(location.search);
+const [DURATION, CAPS] = ADS[q.get('f')] || ADS['yes-girl'];
+const els = CAPS.map(([, , style, html]) => {
+  const d = document.createElement('div');
+  d.className = style;
+  d.innerHTML = style.startsWith('box') ? `<span>${html}</span>` : html;
+  $('stage').appendChild(d);
+  return d;
+});
+function render(t) {
+  CAPS.forEach(([s, e], i) => {
+    const on = t >= s && t < e;
+    els[i].style.opacity = on ? 1 : 0;
+    if (on) els[i].style.transform = `scale(${E.lerp(1.08, 1, E.easeEmil(E.seg(t, s, s + 0.12)))})`;
+  });
+}
+window.__seek = t => { render(t); return true; };
+window.__duration = DURATION;
+if (q.get('print')) document.documentElement.classList.add('print');
+render(0.5);
+</script>
+</body>
+</html>
