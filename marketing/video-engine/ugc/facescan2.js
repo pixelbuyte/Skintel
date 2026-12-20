@@ -116,7 +116,7 @@
   };
 
   // Questions with the read running underneath. st { picked:[i], ready, t, hot }
-  const GOALS = ['Less shine', 'Fewer breakouts', 'Fade marks', 'Calmer redness', 'Smoother texture', 'Smaller-looking pores', 'More glow', 'A simpler routine', 'Just curious'];
+  const GOALS = ['Fewer breakouts', 'Fade marks', 'Calmer redness', 'Smaller-looking pores', 'Smoother texture', 'Less dryness', 'More glow', 'A simpler routine', 'Just curious'];
   SCREENS.quiz2 = (st) => {
     const dots = [0, 1, 2].map(i => `<i style="width:5px;height:5px;border-radius:50%;background:var(--p);opacity:${.3 + .7 * Math.abs(Math.sin(st.t * 4 + i))}"></i>`).join('');
     const pill = st.ready
@@ -138,8 +138,11 @@
 
   // Result: the merged photo + mesh hero, then the zones and the AI's suggestions. st { t, levels, labels, rings, scroll, title }
   SCREENS.facemap2 = (st) => {
-    const zones = [['Forehead', 'Looks clear and even.', 'Clear', true], ['Nose & T-zone', 'A little shine down the centre.', 'Shine · Some', false],
-      ['Right cheek', 'A few small red marks near the jaw.', 'Redness · Some', false], ['Left cheek', 'Some redness beside the nose.', 'Redness · Some', false], ['Chin', 'Looks clear.', 'Clear', true]];
+    const zones = [['Forehead', 'Looks clear and even.', 'Clear', true], ['Nose & T-zone', 'A few clogged-looking pores across the nose.', '4 clogged pores', false],
+      ['Left cheek', 'Some redness beside the nose.', 'Redness · Some', false], ['Right cheek', 'Two small red marks near the jaw.', '2 red marks', false],
+      ['Chin', 'Three small raised bumps near the jawline.', '3 breakouts', false]];
+    const counted = [['3', 'Breakouts'], ['4', 'Clogged pores'], ['2', 'Red marks'], ['0', 'Brown marks']];
+    const countCard = `<div class="card" style="padding:14px 16px;margin-bottom:12px">${mono('COUNTED ON DAY 1')}<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">${counted.map(([n, l]) => `<div style="background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px"><div class="serif" style="font-size:28px;line-height:1">${n}</div><div style="font:500 12.5px 'DM Sans';color:var(--mu);margin-top:3px">${l}</div></div>`).join('')}</div><div style="font-size:13.5px;margin-top:10px">Breakouts and clogged pores: most on your nose, then your chin.</div></div>`;
     const bars = c => `<span style="display:inline-flex;gap:3px">${[0, 1].map(i => `<i style="width:14px;height:6px;border-radius:3px;background:${!c && i === 0 ? 'var(--p)' : 'var(--line)'}"></i>`).join('')}</span>`;
     const rows = zones.map(([n, note, w, c], i) => `<div style="display:flex;align-items:center;gap:10px;padding:11px 0;${i ? 'border-top:1px solid var(--line)' : ''}">
       <div style="flex:1"><div style="font:600 15px 'DM Sans'">${n}</div><div style="font-size:12.5px;color:var(--mu);margin-top:2px">${note}</div></div>${bars(c)}
@@ -153,12 +156,12 @@
     return `<div style="position:absolute;inset:0;background:var(--bg)"><div style="transform:translateY(${-(st.scroll || 0)}px)">
       <div style="${blushHero};border-radius:0 0 28px 28px;padding-bottom:16px">${sbar(false)}
         <div style="display:flex;justify-content:space-between;align-items:center;padding:0 8px"><span style="width:44px;text-align:center;font-size:20px">‹</span>${mono('FACE SCAN', 'var(--ink)')}<span style="width:44px"></span></div>
-        <div style="padding:10px 22px 0">${mono('YOUR SKIN MAP · DAY 1 OF 7')}<div class="serif" style="font-size:29px;line-height:1.08;margin-top:6px">${st.title || 'Some redness on your cheeks. The rest looks clear.'}</div></div>
+        <div style="padding:10px 22px 0">${mono('YOUR SKIN MAP · DAY 1 OF 7')}<div class="serif" style="font-size:29px;line-height:1.08;margin-top:6px">${st.title || '3 breakouts, most on your chin.'}</div></div>
         <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 22px 0"><div style="display:flex;background:var(--chip);border-radius:99px;padding:3px"><span style="height:28px;padding:0 14px;border-radius:99px;background:var(--cream);box-shadow:0 1px 3px rgba(26,24,20,.12);font:600 13px 'DM Sans';display:flex;align-items:center">Photo</span><span style="height:28px;padding:0 14px;font:600 13px 'DM Sans';display:flex;align-items:center;color:var(--mu)">3D</span></div><span style="font-size:12px;color:var(--mu)">Mirrored, like a selfie</span></div>
         <div style="margin:12px 16px 0;border-radius:20px;overflow:hidden;box-shadow:0 0 0 1px var(--line)">${photo(361, 318, { fill: .68, cy: .53, mesh: st.mesh == null ? 1 : st.mesh, levels: st.levels || {}, labels: st.labels || [], rings: st.rings || [], t: st.t })}</div>
         <div style="display:flex;justify-content:space-between;padding:14px 22px 0">${[1, 2, 3, 4, 5, 6, 7].map(dayBtn).join('')}</div>
       </div>
-      <div class="page" style="padding-top:14px"><div class="card" style="padding:4px 16px">${rows}</div>${tipCard}</div>
+      <div class="page" style="padding-top:14px">${countCard}<div class="card" style="padding:4px 16px">${rows}</div>${tipCard}</div>
     </div></div>`;
   };
 

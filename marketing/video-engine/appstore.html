@@ -23,16 +23,16 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden}
 </style></head><body><div class="shot" id="shot"></div>
 <script>
 document.head.insertAdjacentHTML('beforeend', `<style>${APP_CSS}</style>`);
-const ANS = 'Your scan shows <b>some redness on both cheeks</b> and a little shine on your nose. The rest looks clear.<br><br><b>Morning:</b> a gentle gel cleanser, a niacinamide serum, then SPF 30+.<br><b>Night:</b> skip scrubs for now and use a fragrance-free moisturiser.<br><br>Take Day 3\'s photo to see if it\'s calming.';
+const ANS = 'Your scan shows <b>some redness on your left cheek</b> and 2 small red marks on the right. The rest of your cheeks looks calm.<br><br><b>Morning:</b> a gentle gel cleanser, a niacinamide serum, then SPF 30+ so the marks fade.<br><b>Night:</b> skip scrubs for now and use a fragrance-free moisturiser.<br><br>Take Day 3\'s photo to see if it\'s calming.';
 const SHOTS = [
   { k: 'NEW · FACE SCAN', h: 'See your skin,<br><em>zone by zone.</em>', s: 'facemap2', st: { t: 0, mesh: 1,
-      levels: { right_cheek: 1, left_cheek: 1, nose: 1 }, rings: [[205, 1], [187, 1], [425, 1]],
+      levels: { right_cheek: 1, left_cheek: 1, nose: 1, chin: 2 }, rings: [[205, 1], [187, 1], [425, 1]],
       labels: [
         { zone: 'left_cheek', title: 'LEFT CHEEK', value: 'REDNESS · SOME', side: 'leading', y: .55 },
-        { zone: 'right_cheek', title: 'RIGHT CHEEK', value: 'REDNESS · SOME', side: 'trailing', y: .64 },
-        { zone: 'nose', title: 'NOSE & T-ZONE', value: 'SHINE · SOME', side: 'trailing', y: .36 },
+        { zone: 'right_cheek', title: 'RIGHT CHEEK', value: '2 RED MARKS', side: 'trailing', y: .64 },
+        { zone: 'nose', title: 'NOSE & T-ZONE', value: '4 CLOGGED PORES', side: 'trailing', y: .36 },
         { zone: 'forehead', title: 'FOREHEAD', value: 'CLEAR', side: 'leading', y: .14, clear: true },
-        { zone: 'chin', title: 'CHIN', value: 'CLEAR', side: 'leading', y: .86, clear: true }] } },
+        { zone: 'chin', title: 'CHIN', value: '3 BREAKOUTS', side: 'leading', y: .86 }] } },
   { k: 'FACE SCAN', h: 'A 15-second<br><em>head turn.</em>', s: 'sweep2', st: { step: 1, prog: 1.55, pan: 10, scan: .55, t: 1 } },
   { k: 'YOUR GOALS', h: 'Tell it what you<br><em>want to improve.</em>', s: 'quiz2', st: { picked: [3, 2, 0], ready: true, t: 0 } },
   { k: 'ASK SKINSTEL', h: 'Ask about<br><em>your own scan.</em>', s: 'askface', st: { th: 0, tag: true, q: 'How do I calm the redness my face scan shows?', answer: ANS, qTop: 120 } },

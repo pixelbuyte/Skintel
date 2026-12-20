@@ -28,7 +28,7 @@ function typedHtml(html, t0, cps, u) { // reveal the visible characters of html 
   while (i < html.length && n > 0) { if (html[i] === '<') { const j = html.indexOf('>', i); out += html.slice(i, j + 1); i = j + 1; } else { out += html[i++]; n--; } }
   return out;
 }
-const ANS = 'Your scan shows <b>some redness on both cheeks</b> and a little shine on your nose. The rest looks clear.<br><br><b>Morning:</b> a gentle gel cleanser, a niacinamide serum, then SPF 30+.<br><b>Night:</b> skip scrubs for now and use a fragrance-free moisturiser.<br><br>Take Day 3\'s photo to see if it\'s calming.';
+const ANS = 'Your scan shows <b>some redness on your left cheek</b> and 2 small red marks on the right. The rest of your cheeks looks calm.<br><br><b>Morning:</b> a gentle gel cleanser, a niacinamide serum, then SPF 30+ so the marks fade.<br><b>Night:</b> skip scrubs for now and use a fragrance-free moisturiser.<br><br>Take Day 3\'s photo to see if it\'s calming.';
 window.DUR = 24;
 function frame(u) {
   const L = []; let touch = null;
@@ -51,12 +51,12 @@ function frame(u) {
     const lv = (t0, m) => m * ease((u - t0) / .45), a = t0 => clamp((u - t0) / .3);
     const labels = [
       { zone: 'left_cheek', title: 'LEFT CHEEK', value: 'REDNESS · SOME', side: 'leading', y: .55, alpha: a(9.1) },
-      { zone: 'right_cheek', title: 'RIGHT CHEEK', value: 'REDNESS · SOME', side: 'trailing', y: .64, alpha: a(8.7) },
-      { zone: 'nose', title: 'NOSE & T-ZONE', value: 'SHINE · SOME', side: 'trailing', y: .36, alpha: a(9.5) },
+      { zone: 'right_cheek', title: 'RIGHT CHEEK', value: '2 RED MARKS', side: 'trailing', y: .64, alpha: a(8.7) },
+      { zone: 'nose', title: 'NOSE & T-ZONE', value: '4 CLOGGED PORES', side: 'trailing', y: .36, alpha: a(9.5) },
       { zone: 'forehead', title: 'FOREHEAD', value: 'CLEAR', side: 'leading', y: .14, alpha: a(9.8), clear: true },
-      { zone: 'chin', title: 'CHIN', value: 'CLEAR', side: 'leading', y: .86, alpha: a(9.9), clear: true }];
+      { zone: 'chin', title: 'CHIN', value: '3 BREAKOUTS', side: 'leading', y: .86, alpha: a(9.9) }];
     if (u >= 12.0 && u < 12.35) touch = [150, 772];
-    L.push({ s: 'facemap2', st: { t: u, mesh: ease((u - 8) / .6), levels: { right_cheek: lv(8.7, 1), left_cheek: lv(9.1, 1), nose: lv(9.5, 1) },
+    L.push({ s: 'facemap2', st: { t: u, mesh: ease((u - 8) / .6), levels: { right_cheek: lv(8.7, 1), left_cheek: lv(9.1, 1), nose: lv(9.5, 1), chin: lv(9.9, 2) },
       labels, rings: [[205, a(8.9)], [187, a(9.0)], [425, a(9.3)]], scroll: 360 * e2((u - 10.6) / .8) }, op: ease((u - 8) / .35) });
     return { L, touch };
   }
