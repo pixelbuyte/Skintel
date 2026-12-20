@@ -2,7 +2,8 @@ import Foundation
 import Testing
 @testable import SkintelCore
 
-// Face Scan Pro unlocks, bands, trends, oil pattern, redness baseline and barrier (PRO-SPEC §5).
+// Face Scan Pro unlocks, bands, trends, breakout pattern, spot counts, redness baseline and barrier
+// (PRO-SPEC §5).
 
 private typealias Zones = [FaceZone: [FaceMetric: Int]]
 
@@ -20,9 +21,24 @@ private func reportEntry(_ day: String, summary: String, ok: Bool = true, cycle:
     return FaceScanEntry(day: day, stage: .report, result: result, cycleId: cycle)
 }
 
-/// Shine on forehead + nose and on both cheeks.
-private func shine(t: Int, cheeks: Int) -> Zones {
-    [.forehead: [.shine: t], .nose: [.shine: t], .leftCheek: [.shine: cheeks], .rightCheek: [.shine: cheeks]]
+private typealias Counts = [FaceZone: [FaceSpotKind: Int]]
+
+/// Like `entry`, with counts per zone (each zone also gets a redness score, so it is a real read).
+private func counted(_ day: String, _ stage: FaceScanStage = .daily, cycle: String = "", _ counts: Counts) -> FaceScanEntry {
+    let results = counts.map { FaceZoneResult(zone: $0.key, scores: [.redness: 10], counts: $0.value) }
+    return FaceScanEntry(day: day, stage: stage, result: FaceScanResult(quality: FaceQuality(ok: true), zones: results),
+                         cycleId: cycle)
+}
+
+/// `n` consecutive counted scans from 2026-10-01: day 1 is the baseline sweep, the rest daily photos.
+private func countedRun(_ n: Int, cycle: String = "", _ counts: (Int) -> Counts) -> [FaceScanEntry] {
+    (0..<n).map { counted(String(format: "2026-10-%02d", $0 + 1), $0 == 0 ? .baseline : .daily, cycle: cycle, counts($0)) }
+}
+
+/// Breakouts on the chin and clogged pores on the nose; every other zone counted and clear.
+private func spots(chin: Int, nose: Int = 0, forehead: Int = 0, cheeks: Int = 0) -> Counts {
+    [.chin: [.raisedBlemish: chin], .nose: [.cloggedPore: nose], .forehead: [.raisedBlemish: forehead],
+     .leftCheek: [.raisedBlemish: cheeks], .rightCheek: [.raisedBlemish: cheeks]]
 }
 
 /// The same redness on nose and both cheeks.
@@ -50,13 +66,14 @@ private func nearly(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-9 }
     let gappy = FaceCalibration(entries: [entry("2026-10-01", .baseline), entry("2026-10-11")])
     #expect(gappy.scanCount == 2)
     #expect(gappy.isUnlocked(.faceMap))
-    #expect(!gappy.isUnlocked(.oilPattern))
-    #expect(gappy.scansToGo(for: .oilPattern) == 1)
+    #expect(!gappy.isUnlocked(.breakoutPattern))
+    #expect(gappy.scansToGo(for: .breakoutPattern) == 1)
 
     #expect(FaceCalibration(entries: run(1)).unlocked == [.faceMap])
-    #expect(FaceCalibration(entries: run(3)).unlocked == [.faceMap, .oilPattern])
-    #expect(FaceCalibration(entries: run(4)).unlocked == [.faceMap, .oilPattern])
-    #expect(FaceCalibration(entries: run(5)).unlocked == [.faceMap, .oilPattern, .rednessBaseline])
+    #expect(FaceCalibration(entries: run(3)).unlocked == [.faceMap, .breakoutPattern])
+    #expect(FaceCalibration(entries: run(4)).unlocked == [.faceMap, .breakoutPattern])
+    #expect(FaceCalibration(entries: run(5)).unlocked == [.faceMap, .breakoutPattern, .rednessBaseline])
+    #expect(FaceCalibration.Milestone.allCases.map(\.label) == ["Face map", "Breakout pattern", "Redness baseline", "Full report"])
     #expect(FaceCalibration(entries: run(5)).nextMilestone == .fullReport)
 }
 
@@ -67,7 +84,7 @@ private func nearly(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-9 }
     #expect(!dailiesOnly.hasBaselineScan)
     #expect(!dailiesOnly.isUnlocked(.faceMap))
     #expect(dailiesOnly.progress(for: .faceMap) == 1)               // the ring is full, the map is not open
-    #expect(dailiesOnly.unlocked == [.oilPattern, .rednessBaseline])
+    #expect(dailiesOnly.unlocked == [.breakoutPattern, .rednessBaseline])
     #expect(dailiesOnly.nextMilestone == .faceMap)
 
     #expect(FaceCalibration(entries: [entry("2026-10-01")]).unlocked.isEmpty)
@@ -103,7 +120,7 @@ private func nearly(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-9 }
 
 @Test func progressIsCountOverNeededCappedAtOne() {
     let two = FaceCalibration(entries: run(2))
-    #expect(nearly(two.progress(for: .oilPattern), 2.0 / 3.0))
+    #expect(nearly(two.progress(for: .breakoutPattern), 2.0 / 3.0))
     #expect(nearly(two.progress(for: .rednessBaseline), 0.4))
     #expect(nearly(two.progress(for: .fullReport), 2.0 / 7.0))
     #expect(two.progress(for: .faceMap) == 1)
@@ -115,26 +132,26 @@ private func nearly(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-9 }
 
 @Test func oneScanPerDayAndADailyNeverDisplacesASweep() {
     // Two daily photos on one day: the later one counts.
-    let dailies = FaceCalibration(entries: [entry("2026-10-02", .daily, [.nose: [.shine: 10]]),
-                                            entry("2026-10-02", .daily, [.nose: [.shine: 90]])])
+    let dailies = FaceCalibration(entries: [entry("2026-10-02", .daily, [.nose: [.pores: 10]]),
+                                            entry("2026-10-02", .daily, [.nose: [.pores: 90]])])
     #expect(dailies.scanCount == 1)
-    #expect(dailies.latestScore(zone: .nose, metric: .shine) == 90)
+    #expect(dailies.latestScore(zone: .nose, metric: .pores) == 90)
 
     // A daily photo after the baseline sweep the same day does not replace it, stage or scores.
-    let a = entry("2026-10-01", .baseline, [.nose: [.shine: 10]])
-    let b = entry("2026-10-01", .daily, [.nose: [.shine: 90]])
-    let c = entry("2026-10-02", .daily, [.nose: [.shine: 50]])
+    let a = entry("2026-10-01", .baseline, [.nose: [.pores: 10]])
+    let b = entry("2026-10-01", .daily, [.nose: [.pores: 90]])
+    let c = entry("2026-10-02", .daily, [.nose: [.pores: 50]])
     let cal = FaceCalibration(entries: [a, b, c])
     #expect(cal.scanCount == 2)
     #expect(cal.days == ["2026-10-01", "2026-10-02"])
-    #expect(cal.scores(zone: .nose, metric: .shine) == [10, 50])
+    #expect(cal.scores(zone: .nose, metric: .pores) == [10, 50])
     #expect(cal.hasBaselineScan)
     #expect(cal.isUnlocked(.faceMap))
 
     // Order does not matter for that: a daily first, the sweep after, the sweep still counts.
     let reversed = FaceCalibration(entries: [b, a])
     #expect(reversed.scans.map(\.stage) == [.baseline])
-    #expect(reversed.latestScore(zone: .nose, metric: .shine) == 10)
+    #expect(reversed.latestScore(zone: .nose, metric: .pores) == 10)
 
     // Same for the final sweep: a daily photo after it the same day cannot unlock-erase it.
     var week = run(7)
@@ -218,20 +235,20 @@ private func nearly(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-9 }
 }
 
 @Test func onlyTheGivenCyclesEntriesCount() {
-    let cycleA = run(3, cycle: "a") { _ in shine(t: 80, cheeks: 10) }
-    let cycleB = run(2, cycle: "b") { _ in shine(t: 10, cheeks: 10) } + [reportEntry("2026-10-08", summary: "B report", cycle: "b")]
+    let cycleA = countedRun(3, cycle: "a") { _ in spots(chin: 4) }
+    let cycleB = countedRun(2, cycle: "b") { _ in spots(chin: 4) } + [reportEntry("2026-10-08", summary: "B report", cycle: "b")]
     let legacy = [entry("2026-10-20", .baseline)]                        // stored before cycles: cycleId ""
     let all = cycleA + cycleB + legacy
 
     let a = FaceCalibration(entries: all, cycleId: "a")
     #expect(a.cycleId == "a")
     #expect(a.scanCount == 3)
-    #expect(a.oilPattern == .combination)
+    #expect(a.breakoutPattern?.area == .chin)
     #expect(a.latestReport == nil)
 
     let b = FaceCalibration(entries: all, cycleId: "b")
     #expect(b.scanCount == 2)
-    #expect(b.oilPattern == nil)
+    #expect(b.breakoutPattern == nil)
     #expect(b.latestReport?.summary == "B report")
 
     // The default cycle is the one entries get when stored without an id.
@@ -314,7 +331,7 @@ private func chin(_ values: [Int], metric: FaceMetric = .redness) -> [FaceScanEn
     #expect(cal.scores(zone: .chin, metric: .redness) == [70, 0, 40])
     #expect(cal.trend(zone: .chin, metric: .redness) == .calmer)    // 70 → 40
     #expect(cal.trend(zone: .nose, metric: .redness) == nil)        // one score only
-    #expect(cal.trend(zone: .chin, metric: .shine) == nil)
+    #expect(cal.trend(zone: .chin, metric: .pores) == nil)
 
     // Order comes from the day, not from where the entry sits in the array.
     let shuffled = FaceCalibration(entries: Array(chin([20, 90]).reversed()))
@@ -322,52 +339,83 @@ private func chin(_ values: [Int], metric: FaceMetric = .redness) -> [FaceScanEn
     #expect(shuffled.latestScore(zone: .chin, metric: .redness) == 90)
 }
 
-// MARK: - Oil pattern (Day 3)
+// MARK: - Breakout pattern (Day 3)
 
-@Test func oilPatternNeedsThreeScans() {
-    #expect(FaceCalibration(entries: run(2) { _ in shine(t: 80, cheeks: 10) }).oilPattern == nil)
-    #expect(FaceCalibration(entries: run(3) { _ in shine(t: 80, cheeks: 10) }).oilPattern == .combination)
+@Test func breakoutPatternNeedsThreeCountedScans() {
+    #expect(FaceCalibration(entries: countedRun(2) { _ in spots(chin: 4) }).breakoutPattern == nil)
+    #expect(FaceCalibration(entries: countedRun(3) { _ in spots(chin: 4) }).breakoutPattern?.area == .chin)
     // Three days, one of them unreadable: only two scans, so still nothing.
-    var entries = run(3) { _ in shine(t: 80, cheeks: 10) }
+    var entries = countedRun(3) { _ in spots(chin: 4) }
     entries[1].result.quality.ok = false
-    #expect(FaceCalibration(entries: entries).oilPattern == nil)
+    #expect(FaceCalibration(entries: entries).breakoutPattern == nil)
+    // Three scans, but one is an older read without counts: only two can say where they sit.
+    let mixed = countedRun(2) { _ in spots(chin: 4) } + [entry("2026-10-03", .daily, [.chin: [.raisedBlemishes: 70]])]
+    let cal = FaceCalibration(entries: mixed)
+    #expect(cal.isUnlocked(.breakoutPattern))
+    #expect(cal.breakoutPattern == nil)
 }
 
-@Test func oilPatternSharesTheReportVocabulary() {
-    func pattern(t: Int, cheeks: Int) -> FaceReport.OilPattern? {
-        FaceCalibration(entries: run(3) { _ in shine(t: t, cheeks: cheeks) }).oilPattern
+@Test func breakoutPatternNamesTheAreaHoldingHalf() {
+    func area(_ counts: Counts) -> FaceCalibration.BreakoutPattern.Area? {
+        FaceCalibration(entries: countedRun(3) { _ in counts }).breakoutPattern?.area
     }
-    // tZone → combination, allOver → oily, low → dry, even → normal ("Balanced").
-    #expect(pattern(t: 50, cheeks: 34) == .combination)   // T-zone exactly 50, cheeks just under 35
-    #expect(pattern(t: 49, cheeks: 10) == .normal)        // T-zone just under 50
-    #expect(pattern(t: 70, cheeks: 35) == .normal)        // cheeks exactly 35 is not "under 35" …
-    #expect(pattern(t: 70, cheeks: 49) == .normal)        // … and not "over 50" either
-    #expect(pattern(t: 50, cheeks: 50) == .oily)
-    #expect(pattern(t: 90, cheeks: 75) == .oily)
-    #expect(pattern(t: 24, cheeks: 24) == .dry)
-    #expect(pattern(t: 25, cheeks: 24) == .normal)
-    #expect(pattern(t: 24, cheeks: 25) == .normal)
-    #expect(pattern(t: 40, cheeks: 30) == .normal)
-    #expect(pattern(t: 20, cheeks: 60) == .normal)        // cheekier than the T-zone is just balanced
-    #expect(pattern(t: 40, cheeks: 30)?.label == "Balanced")
+    #expect(area(spots(chin: 3)) == .chin)
+    #expect(area(spots(chin: 2, nose: 2)) == .chin)                    // exactly half is enough, chin first
+    #expect(area(spots(chin: 1, nose: 2, forehead: 1)) == .tZone)      // 3 of 4 on forehead and nose
+    #expect(area(spots(chin: 1, cheeks: 1)) == .cheeks)                // 2 of 3 on the two cheeks
+    #expect(area(spots(chin: 2, nose: 2, forehead: 1, cheeks: 1)) == .spread)   // chin 2/7, T-zone 3/7, cheeks 2/7
+    #expect(area(spots(chin: 1)) == .few)                               // one a scan is under two
+    #expect(area(spots(chin: 0)) == .few)
+    #expect(FaceCalibration.BreakoutPattern.Area.allCases.map(\.label)
+            == ["Few breakouts", "T-zone", "Cheeks", "Chin and jaw", "All over"])
 }
 
-@Test func oilPatternAveragesAcrossScansAndZones() {
-    // One sweaty morning (T-zone 100) among calm ones does not flip it: mean T-zone is 44.
-    let ts = [30, 30, 100, 30, 30]
-    let cal = FaceCalibration(entries: run(5) { shine(t: ts[$0], cheeks: 10) })
-    #expect(cal.oilPattern == .normal)
+@Test func breakoutPatternAddsUpAcrossScansAndLeavesMarksOut() {
+    // Two on the chin every day (6) outweighs one bad forehead morning (5): 6 of 11 is the chin.
+    let days: [Counts] = [spots(chin: 2), spots(chin: 2, forehead: 5), spots(chin: 2)]
+    let pattern = FaceCalibration(entries: countedRun(3) { days[$0] }).breakoutPattern
+    #expect(pattern?.area == .chin)
+    #expect(pattern?.zones == [.chin, .forehead])
+    #expect(nearly(pattern?.perScan ?? -1, 11.0 / 3.0))
 
-    // Forehead and nose are averaged: (90 + 10) / 2 = 50 → T-zone; cheeks (20 + 40) / 2 = 30.
-    let zones: Zones = [.forehead: [.shine: 90], .nose: [.shine: 10], .leftCheek: [.shine: 20], .rightCheek: [.shine: 40]]
-    #expect(FaceCalibration(entries: run(3) { _ in zones }).oilPattern == .combination)
+    // Red and brown marks are what breakouts leave behind: counted, but not part of the pattern.
+    let marks: Counts = [.chin: [.raisedBlemish: 3], .leftCheek: [.redMark: 9, .brownMark: 9], .rightCheek: [.redMark: 9]]
+    #expect(FaceCalibration(entries: countedRun(3) { _ in marks }).breakoutPattern?.area == .chin)
 
-    // Scans that never carried the cheeks cannot say where shine sits.
-    #expect(FaceCalibration(entries: run(3) { _ in [.forehead: [.shine: 80], .nose: [.shine: 80]] }).oilPattern == nil)
-    // Partial zones still work: one T-zone zone and one cheek zone per scan is enough.
-    #expect(FaceCalibration(entries: run(3) { _ in [.forehead: [.shine: 80], .leftCheek: [.shine: 10]] }).oilPattern == .combination)
+    // Zones with none are not listed; ties keep zone order.
+    let tie = FaceCalibration.classifyBreakouts(perZone: [.chin: 2, .forehead: 2, .nose: 0], scans: 1)
+    #expect(tie.zones == [.forehead, .chin])
+    #expect(tie.area == .chin)
+    #expect(FaceCalibration.classifyBreakouts(perZone: [:], scans: 0) == .init(area: .few, zones: [], perScan: 0))
+}
 
-    #expect(FaceCalibration.classifyOil(tZoneShine: 50, cheekShine: 34.9) == .combination)
+// MARK: - Spot counts across the week
+
+@Test func spotSeriesAndTrendReadCountedScansOnly() {
+    let entries = countedRun(2) { [spots(chin: 4, nose: 2), spots(chin: 3, nose: 1)][$0] }
+        + [entry("2026-10-03", .daily, [.chin: [.redness: 40]])]                 // an older read: no counts
+        + [counted("2026-10-04", .daily, [.chin: [.raisedBlemish: 1, .redMark: 2], .nose: [.cloggedPore: 1]])]
+    let cal = FaceCalibration(entries: entries)
+    #expect(cal.spotSeries(FaceSpotKind.blemishes) == [
+        .init(day: "2026-10-01", count: 6), .init(day: "2026-10-02", count: 4), .init(day: "2026-10-04", count: 2),
+    ])
+    #expect(cal.spotSeries().map(\.count) == [6, 4, 4])                     // every kind: the red marks count too
+    #expect(cal.spotTrend() == .fewer)                                       // breakouts and pores: 6 → 2
+    #expect(cal.spotTrend([.redMark]) == .more)                              // 0 → 2
+    #expect(FaceCalibration(entries: countedRun(1) { _ in spots(chin: 4) }).spotTrend() == nil)
+    #expect(FaceCalibration(entries: run(5)).spotTrend() == nil)
+}
+
+@Test func spotTrendNeedsTwoAndAQuarter() {
+    #expect(FaceCalibration.classifySpots(first: 4, latest: 2) == .fewer)    // -2
+    #expect(FaceCalibration.classifySpots(first: 4, latest: 3) == .same)     // -1
+    #expect(FaceCalibration.classifySpots(first: 1, latest: 2) == .same)     // +1 is not "more"
+    #expect(FaceCalibration.classifySpots(first: 0, latest: 2) == .more)
+    #expect(FaceCalibration.classifySpots(first: 10, latest: 7) == .fewer)   // a quarter of 10, rounded up, is 3
+    #expect(FaceCalibration.classifySpots(first: 10, latest: 8) == .same)
+    #expect(FaceCalibration.classifySpots(first: 30, latest: 23) == .same)   // needs 8
+    #expect(FaceCalibration.classifySpots(first: 30, latest: 22) == .fewer)
+    #expect(FaceCalibration.SpotTrend.allCases.map(\.label) == ["Fewer", "About the same", "More"])
 }
 
 // MARK: - Redness baseline (Day 5)
@@ -450,9 +498,9 @@ private func chin(_ values: [Int], metric: FaceMetric = .redness) -> [FaceScanEn
 @Test func excusedDaysAcceptTimestampsAndIgnoreGarbage() {
     let cal = FaceCalibration(entries: [], excusedDays: ["2026-10-06T07:00:00Z", "garbage", "2026-02-30", ""])
     #expect(cal.excusedDays == ["2026-10-06"])
-    // They never affect oil pattern or trends.
-    let entries = run(3) { _ in shine(t: 80, cheeks: 10) }
-    #expect(FaceCalibration(entries: entries, excusedDays: ["2026-10-02"]).oilPattern == .combination)
+    // They never affect the breakout pattern or trends.
+    let entries = countedRun(3) { _ in spots(chin: 4) }
+    #expect(FaceCalibration(entries: entries, excusedDays: ["2026-10-02"]).breakoutPattern?.area == .chin)
 }
 
 @Test func barrierSteadyReadsCheekRednessOnly() {

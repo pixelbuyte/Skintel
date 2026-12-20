@@ -28,7 +28,10 @@ private let specExample = """
     #expect(r.quality == FaceQuality(ok: true, issues: []))
     #expect(r.zones.count == 1)
     let chin = try #require(r.zone(.chin))
-    #expect(chin.scores == [.redness: 34, .shine: 12, .raisedBlemishes: 41, .flatMarks: 22, .texture: 18])
+    // An older read's `shine` is dropped like any unknown key: no screen can show it.
+    #expect(chin.scores == [.redness: 34, .raisedBlemishes: 41, .flatMarks: 22, .texture: 18])
+    #expect(chin.counts.isEmpty)
+    #expect(chin.spotCount() == nil)
     #expect(chin.note == "A few raised blemishes along the jawline.")
     #expect(chin.regions.count == 1)
     #expect(chin.regions[0].kind == "raised_blemish")
@@ -38,8 +41,83 @@ private let specExample = """
     #expect(r.disclaimer == "A cosmetic read of a photo, not a diagnosis.")
     #expect(r.report == nil)
     #expect(r.routine == nil)
-    #expect(r.score(.shine, in: .chin) == 12)
-    #expect(r.score(.shine, in: .forehead) == nil)
+    #expect(r.score(.redness, in: .chin) == 34)
+    #expect(r.score(.pores, in: .chin) == nil)
+    #expect(r.score(.redness, in: .forehead) == nil)
+    #expect(!r.hasCounts)
+    #expect(r.spotCount() == nil)
+}
+
+@Test func faceScanDecodesCountsAndTheNewReadings() throws {
+    let json = """
+    { "quality": { "ok": true, "issues": [] },
+      "zones": [
+        { "zone": "chin", "scores": { "raised_blemishes": 61, "pores": 30, "dryness": 4, "shine": 90 },
+          "counts": { "raised_blemish": 3.4, "clogged_pore": 99, "red_mark": -2, "brown_mark": "x", "uneven_texture": 4 } },
+        { "zone": "nose", "scores": { "pores": 55 }, "counts": { "clogged_pore": 6 } },
+        { "zone": "forehead", "scores": { "redness": 10 } }
+      ] }
+    """
+    let r = try decodeFace(FaceScanResult.self, json)
+    let chin = try #require(r.zone(.chin))
+    #expect(chin.scores == [.raisedBlemishes: 61, .pores: 30, .dryness: 4])
+    // Rounded and clamped to 0...30; unknown kinds and non-numbers dropped.
+    #expect(chin.counts == [.raisedBlemish: 3, .cloggedPore: 30, .redMark: 0])
+    #expect(chin.count(.brownMark) == nil)
+    #expect(chin.spotCount() == 33)
+    #expect(chin.spotCount(FaceSpotKind.blemishes) == 33)
+    #expect(chin.spotCount([.brownMark]) == nil)
+    #expect(r.hasCounts)
+    #expect(r.spotCount() == 39)
+    #expect(r.spotCount([.cloggedPore]) == 36)
+    #expect(r.spotCount([.brownMark]) == nil)
+    #expect(r.zone(.forehead)?.counts.isEmpty == true)
+
+    // Counts survive storage; a zone without counts encodes no `counts` key.
+    let data = try JSONCoding.encoder.encode(r)
+    #expect(try JSONCoding.decode(FaceScanResult.self, from: data) == r)
+    let forehead = try #require(r.zone(.forehead))
+    let foreheadJSON = String(decoding: try JSONCoding.encoder.encode(forehead), as: UTF8.self)
+    #expect(!foreheadJSON.contains("counts"))
+
+    // The init clamps too.
+    #expect(FaceZoneResult(zone: .chin, counts: [.redMark: 40, .brownMark: -1]).counts == [.redMark: 30, .brownMark: 0])
+    #expect(FaceZoneResult.clampCount(.infinity) == 30)
+    #expect(FaceZoneResult.clampCount(-.infinity) == 0)
+}
+
+@Test func faceSpotKindWordsAndChanges() {
+    #expect(FaceSpotKind.raisedBlemish.phrase(1) == "1 breakout")
+    #expect(FaceSpotKind.raisedBlemish.phrase(3) == "3 breakouts")
+    #expect(FaceSpotKind.cloggedPore.phrase(0) == "0 clogged pores")
+    #expect(FaceSpotKind.redMark.label == "Red marks")
+    #expect(FaceSpotKind.blemishes == [.raisedBlemish, .cloggedPore])
+    #expect(FaceSpotKind.cloggedPore.metric == .pores)
+    #expect(FaceSpotKind.brownMark.metric == .flatMarks)
+
+    let day1 = FaceScanResult(quality: FaceQuality(ok: true), zones: [
+        FaceZoneResult(zone: .chin, counts: [.raisedBlemish: 4, .redMark: 1]),
+        FaceZoneResult(zone: .nose, counts: [.cloggedPore: 5]),
+        FaceZoneResult(zone: .forehead, counts: [.raisedBlemish: 1]),
+        FaceZoneResult(zone: .leftCheek, scores: [.redness: 20]),
+    ])
+    let day2 = FaceScanResult(quality: FaceQuality(ok: true), zones: [
+        FaceZoneResult(zone: .chin, counts: [.raisedBlemish: 2, .redMark: 2]),
+        FaceZoneResult(zone: .nose, counts: [.cloggedPore: 5]),
+        FaceZoneResult(zone: .forehead, counts: [.raisedBlemish: 3]),
+        FaceZoneResult(zone: .leftCheek, counts: [.raisedBlemish: 2]),
+    ])
+    let changes = day2.spotChanges(since: day1)
+    // Biggest first; ties keep zone order (forehead before chin), then kind order. No change, or a
+    // count only one read carries (left cheek), is left out.
+    #expect(changes == [
+        FaceSpotChange(zone: .forehead, kind: .raisedBlemish, before: 1, after: 3),
+        FaceSpotChange(zone: .chin, kind: .raisedBlemish, before: 4, after: 2),
+        FaceSpotChange(zone: .chin, kind: .redMark, before: 1, after: 2),
+    ])
+    #expect(changes.map(\.phrase) == ["2 more breakouts", "2 fewer breakouts", "1 more red mark"])
+    #expect(changes[1].delta == -2)
+    #expect(day1.spotChanges(since: day1).isEmpty)
 }
 
 @Test func faceScanDecodesTheReportStageExample() throws {
@@ -78,7 +156,7 @@ private let specExample = """
 @Test func faceScanIgnoresUnknownKeysAtEveryLevel() throws {
     let json = """
     { "quality": { "ok": true, "issues": ["blurry"], "lux": 120 },
-      "zones": [ { "zone": "nose", "scores": { "shine": 70 }, "regions": [ { "kind": "k", "box": [0, 0, 1, 1], "conf": 0.9 } ],
+      "zones": [ { "zone": "nose", "scores": { "pores": 70 }, "regions": [ { "kind": "k", "box": [0, 0, 1, 1], "conf": 0.9 } ],
                    "note": "n", "confidence": 0.5 } ],
       "summary": "s", "disclaimer": "d", "model": "google/gemini-4-argon", "cycleId": "c1",
       "report": { "oil_pattern": "dry", "future_field": [1, 2] },
@@ -86,7 +164,7 @@ private let specExample = """
     """
     let r = try decodeFace(FaceScanResult.self, json)
     #expect(r.quality == FaceQuality(ok: true, issues: ["blurry"]))
-    #expect(r.score(.shine, in: .nose) == 70)
+    #expect(r.score(.pores, in: .nose) == 70)
     #expect(r.zone(.nose)?.regions.count == 1)
     #expect(r.report?.oilPattern == .dry)
     #expect(r.routine != nil)
@@ -95,28 +173,28 @@ private let specExample = """
 @Test func faceScanDropsUnknownZonesAndMetricsWithoutFailing() throws {
     let json = """
     { "quality": { "ok": true },
-      "zones": [ { "zone": "neck", "scores": { "shine": 50 } },
-                 { "scores": { "shine": 50 } },
+      "zones": [ { "zone": "neck", "scores": { "pores": 50 } },
+                 { "scores": { "pores": 50 } },
                  "not an object",
-                 { "zone": "left_cheek", "scores": { "shine": 40, "glow": 99, "texture": "rough", "redness": null, "flat_marks": 8 } } ],
+                 { "zone": "left_cheek", "scores": { "pores": 40, "glow": 99, "shine": 70, "texture": "rough", "redness": null, "flat_marks": 8 } } ],
       "summary": "s", "disclaimer": "d" }
     """
     let r = try decodeFace(FaceScanResult.self, json)
     #expect(r.zones.map(\.zone) == [.leftCheek])
-    // Unknown metric `glow`, a string and a null are dropped; the valid two stay.
-    #expect(r.zones[0].scores == [.shine: 40, .flatMarks: 8])
+    // Unknown metrics `glow` and `shine`, a string and a null are dropped; the valid two stay.
+    #expect(r.zones[0].scores == [.pores: 40, .flatMarks: 8])
 }
 
 @Test func faceScanClampsAndRoundsScores() throws {
     let json = """
     { "quality": { "ok": true }, "summary": "", "disclaimer": "d",
       "zones": [ { "zone": "forehead",
-                   "scores": { "redness": -5, "shine": 140, "texture": 34.5, "flat_marks": 12.4, "raised_blemishes": 1e30 } } ] }
+                   "scores": { "redness": -5, "pores": 140, "texture": 34.5, "flat_marks": 12.4, "raised_blemishes": 1e30 } } ] }
     """
     let r = try decodeFace(FaceScanResult.self, json)
     let s = try #require(r.zone(.forehead)).scores
     #expect(s[.redness] == 0)
-    #expect(s[.shine] == 100)
+    #expect(s[.pores] == 100)
     #expect(s[.texture] == 35)           // halves round away from zero
     #expect(s[.flatMarks] == 12)
     #expect(s[.raisedBlemishes] == 100)  // clamped before converting, so no Int overflow
@@ -124,13 +202,13 @@ private let specExample = """
     #expect(FaceZoneResult.clampScore(99.6) == 100)
     #expect(FaceZoneResult.clampScore(-1e30) == 0)
     // The initializer holds the same invariant for callers building results by hand.
-    let built = FaceZoneResult(zone: .chin, scores: [.shine: -5, .redness: 140, .texture: 50])
-    #expect(built.scores == [.shine: 0, .redness: 100, .texture: 50])
+    let built = FaceZoneResult(zone: .chin, scores: [.dryness: -5, .redness: 140, .texture: 50])
+    #expect(built.scores == [.dryness: 0, .redness: 100, .texture: 50])
 }
 
 @Test func faceRegionDropsMalformedBoxesAndKeepsTheRest() throws {
     let json = """
-    { "zone": "chin", "scores": { "shine": 10 },
+    { "zone": "chin", "scores": { "pores": 10 },
       "regions": [ { "kind": "raised_blemish", "box": [0.1, 0.2, 0.3] },
                    { "kind": "raised_blemish", "box": [0.1, 0.2, 0.3, 0.4, 0.5] },
                    { "kind": "raised_blemish", "box": [0.1, "x", 0.3, 0.4] },
@@ -149,7 +227,7 @@ private let specExample = """
     #expect(z.regions[1].kind == "")
     #expect(z.regions[1].kindValue == .unknown)
     #expect(z.regions[1].box == [0, 0, 0.5, 0.5])
-    #expect(z.scores == [.shine: 10])
+    #expect(z.scores == [.pores: 10])
 
     #expect(FaceRegion(kind: "k", box: [0.1, 0.2, 0.3]) == nil)
     #expect(FaceRegion(kind: "k", box: [0.1, 0.2, 0.3, .nan]) == nil)
@@ -265,7 +343,7 @@ private let specExample = """
     { "quality": { "ok": true, "issues": ["filter"] },
       "zones": [ { "zone": "right_cheek", "scores": { "redness": 61, "flat_marks": 9 },
                    "regions": [ { "kind": "raised_blemish", "box": [0.1, 0.2, 0.3, 0.4] } ], "note": "n" },
-                 { "zone": "chin", "scores": { "shine": 5 } } ],
+                 { "zone": "chin", "scores": { "pores": 5 }, "counts": { "raised_blemish": 2, "red_mark": 0 } } ],
       "summary": "s", "disclaimer": "d",
       "report": { "oil_pattern": "combination", "redness": "variable", "barrier": "less_steady", "marks": "more",
                   "suggested_active": { "name": "Azelaic acid", "why": "w", "nights_per_week": 2 } },
@@ -278,6 +356,7 @@ private let specExample = """
     #expect(text.contains(#""flat_marks":9"#))
     #expect(text.contains(#""zone":"right_cheek""#))
     #expect(text.contains(#""nights_per_week":2"#))
+    #expect(text.contains(#""raised_blemish":2"#))
 }
 
 @Test func faceScanEntryDecodesDamagedStoredEntries() throws {
@@ -304,8 +383,13 @@ private let specExample = """
 @Test func faceNamesCarryWireKeysAndUserFacingLabels() {
     #expect(FaceZone.allCases.map(\.rawValue) == ["forehead", "nose", "left_cheek", "right_cheek", "chin"])
     #expect(FaceZone.allCases.map(\.label) == ["Forehead", "Nose & T-zone", "Left cheek", "Right cheek", "Chin"])
-    #expect(FaceMetric.allCases.map(\.rawValue) == ["redness", "shine", "raised_blemishes", "flat_marks", "texture"])
-    #expect(FaceMetric.allCases.map(\.label) == ["Redness", "Shine", "Raised blemishes", "Flat marks", "Texture"])
+    #expect(FaceMetric.allCases.map(\.rawValue) == ["raised_blemishes", "pores", "flat_marks", "redness", "texture", "dryness"])
+    #expect(FaceMetric.allCases.map(\.label) == ["Breakouts", "Clogged pores", "Marks", "Redness", "Texture", "Dry patches"])
+    #expect(FaceMetric(rawValue: "shine") == nil)
+    #expect(FaceSpotKind.allCases.map(\.rawValue) == ["raised_blemish", "clogged_pore", "red_mark", "brown_mark"])
+    #expect(FaceSpotKind.allCases.map(\.label) == ["Breakouts", "Clogged pores", "Red marks", "Brown marks"])
+    // The counted kinds use the same wire words as the highlighted regions.
+    #expect(FaceSpotKind.allCases.allSatisfy { FaceRegion.Kind(rawValue: $0.rawValue) != nil })
     #expect(FaceScanStage.allCases.map(\.rawValue) == ["baseline", "daily", "final", "report"])
     #expect(FaceReport.Barrier.lessSteady.rawValue == "less_steady")
 }
@@ -314,16 +398,20 @@ private let specExample = """
     let old = try decodeFace(FaceScanResult.self, specExample)
     #expect(old.locked == false)
     let free = try decodeFace(FaceScanResult.self, """
-    { "quality": { "ok": true, "issues": [] }, "locked": true, "summary": "Shine on the T-zone, a few blemishes on the chin.",
-      "zones": [ { "zone": "chin", "scores": { "redness": 30, "raised_blemishes": 41 }, "note": "A few raised blemishes along the jawline." },
-                 { "zone": "nose", "scores": { "shine": 62 }, "note": "Shine on the T-zone." } ] }
+    { "quality": { "ok": true, "issues": [] }, "locked": true, "summary": "A few blemishes on the chin.",
+      "zones": [ { "zone": "chin", "scores": { "redness": 30, "raised_blemishes": 41 }, "note": "A few raised blemishes along the jawline.",
+                   "counts": { "raised_blemish": 3, "clogged_pore": 0, "red_mark": 1, "brown_mark": 0 } },
+                 { "zone": "nose", "scores": { "pores": 62 }, "note": "Clogged-looking pores across the nose." } ] }
     """)
     #expect(free.locked)
     #expect(free.zones.map(\.zone) == [.chin, .nose])
     #expect(free.zones.first?.scores == [.redness: 30, .raisedBlemishes: 41])
     #expect(free.zones.first?.note == "A few raised blemishes along the jawline.")
+    // The free map keeps its counts: the spots a person can see are what makes it useful.
+    #expect(free.zones.first?.counts == [.raisedBlemish: 3, .cloggedPore: 0, .redMark: 1, .brownMark: 0])
+    #expect(free.spotCount() == 4)
     #expect(free.zones.allSatisfy { $0.regions.isEmpty })
-    #expect(free.summary == "Shine on the T-zone, a few blemishes on the chin.")
+    #expect(free.summary == "A few blemishes on the chin.")
     #expect(free.report == nil && free.routine == nil)
     let round = try JSONCoding.decode(FaceScanResult.self, from: JSONCoding.encoder.encode(free))
     #expect(round.locked)
@@ -334,7 +422,7 @@ private let specExample = """
 @Test func faceScanDecodesTipsAndDropsBadOnes() throws {
     let json = """
     {"quality":{"ok":true,"issues":[]},"zones":[],"summary":"s",
-     "tips":[{"title":"Blot, don't scrub, the T-zone","why":"Some shine down the nose.","zone":"nose","metric":"shine"},
+     "tips":[{"title":"Hands off the chin","why":"A few raised bumps on the chin.","zone":"chin","metric":"raised_blemishes"},
              {"title":"  ","why":"blank title"},
              {"why":"no title"},
              {"title":"SPF every morning","why":"Keeps marks from darkening.","zone":"ear","metric":"glow"},
@@ -343,7 +431,7 @@ private let specExample = """
     """
     let r = try JSONDecoder().decode(FaceScanResult.self, from: Data(json.utf8))
     #expect(r.tips.count == 3)
-    #expect(r.tips[0] == FaceTip(title: "Blot, don't scrub, the T-zone", why: "Some shine down the nose.", zone: .nose, metric: .shine))
+    #expect(r.tips[0] == FaceTip(title: "Hands off the chin", why: "A few raised bumps on the chin.", zone: .chin, metric: .raisedBlemishes))
     #expect(r.tips[1].zone == nil && r.tips[1].metric == nil)
     #expect(r.tips[2].title == "Third" && r.tips[2].why.isEmpty)
     let back = try JSONDecoder().decode(FaceScanResult.self, from: JSONEncoder().encode(r))
@@ -355,24 +443,31 @@ private let specExample = """
     #expect(r.tips.isEmpty)
 }
 
-@Test func faceZoneTopFindingBreaksTiesAwayFromShine() {
-    let tie = FaceZoneResult(zone: .forehead, scores: [.shine: 10, .redness: 10, .texture: 10, .flatMarks: 0])
+@Test func faceZoneTopFindingBreaksTiesTowardWhatYouCanActOn() {
+    let tie = FaceZoneResult(zone: .forehead, scores: [.dryness: 10, .redness: 10, .texture: 10, .flatMarks: 0])
     #expect(tie.topFinding?.metric == .redness)
     #expect(tie.isClear)
-    let marks = FaceZoneResult(zone: .nose, scores: [.shine: 25, .flatMarks: 25, .redness: 15])
+    let marks = FaceZoneResult(zone: .nose, scores: [.dryness: 25, .flatMarks: 25, .redness: 15])
     #expect(marks.topFinding?.metric == .flatMarks)
     #expect(marks.topFinding?.score == 25)
     #expect(!marks.isClear)
-    let shine = FaceZoneResult(zone: .nose, scores: [.shine: 40, .flatMarks: 25])
-    #expect(shine.topFinding?.metric == .shine)
+    let pores = FaceZoneResult(zone: .nose, scores: [.pores: 40, .raisedBlemishes: 40, .flatMarks: 25])
+    #expect(pores.topFinding?.metric == .raisedBlemishes)
+    let dry = FaceZoneResult(zone: .nose, scores: [.dryness: 40, .flatMarks: 25])
+    #expect(dry.topFinding?.metric == .dryness)
+    #expect(FaceZoneResult.findingOrder == [.raisedBlemishes, .pores, .flatMarks, .redness, .texture, .dryness])
     #expect(FaceZoneResult(zone: .chin).topFinding == nil)
     #expect(!FaceZoneResult(zone: .chin).isClear)
 }
 
 @Test func faceGoalsReadLabelsAndRawValuesInOrder() {
-    let answers = FaceAnswers(chips: [FaceGoal.chipKey: ["Fade marks", "less_shine", "Fade marks", "Nope"]])
-    #expect(FaceGoal.goals(in: answers) == [.fadeMarks, .lessShine])
-    #expect(FaceGoal.askPrompt(for: [.lessShine]) == FaceGoal.lessShine.askPrompt)
+    // A saved "Less shine" (gone since Dec 2026) is simply not a goal any more.
+    let answers = FaceAnswers(chips: [FaceGoal.chipKey: ["Fade marks", "less_shine", "Less shine", "less_dryness", "Fade marks", "Nope"]])
+    #expect(FaceGoal.goals(in: answers) == [.fadeMarks, .lessDryness])
+    #expect(FaceGoal.askPrompt(for: [.lessDryness]) == FaceGoal.lessDryness.askPrompt)
+    #expect(FaceGoal.smallerPores.metric == .pores)
+    #expect(FaceGoal.lessDryness.metric == .dryness)
+    #expect(!FaceGoal.allCases.contains { $0.label.lowercased().contains("shine") })
     #expect(FaceGoal.askPrompt(for: []) == FaceGoal.defaultAskPrompt)
     #expect(FaceGoal.goals(in: nil).isEmpty)
     #expect(Set(FaceGoal.allCases.map(\.label)).count == FaceGoal.allCases.count)

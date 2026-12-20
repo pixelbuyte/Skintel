@@ -14,7 +14,8 @@ import Testing
     """
     let result = try JSONDecoder().decode(FaceScanResult.self, from: Data(json.utf8))
     #expect(result.tips.count == 3)
-    #expect(result.tips[0] == FaceTip(title: "Gel moisturiser", why: "Some shine on the nose.", zone: .nose, metric: .shine))
+    // An older tip's `shine` is no longer a metric: the tip stays, its link to shine does not.
+    #expect(result.tips[0] == FaceTip(title: "Gel moisturiser", why: "Some shine on the nose.", zone: .nose, metric: nil))
     #expect(result.tips[1] == FaceTip(title: "SPF daily"))
     #expect(result.tips[2].title == "Third")
     let again = try JSONDecoder().decode(FaceScanResult.self, from: JSONEncoder().encode(result))
@@ -32,9 +33,9 @@ import Testing
     let plain = FaceScanRequest(stage: .baseline, cycleId: "c1", day: 1)
     let plainJSON = String(decoding: try JSONEncoder().encode(plain), as: UTF8.self)
     #expect(!plainJSON.contains("goals"))
-    let withGoals = FaceScanRequest(stage: .baseline, cycleId: "c1", day: 1, goals: ["Less shine"])
+    let withGoals = FaceScanRequest(stage: .baseline, cycleId: "c1", day: 1, goals: ["Fewer breakouts"])
     let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(withGoals)) as? [String: Any]
-    #expect(object?["goals"] as? [String] == ["Less shine"])
+    #expect(object?["goals"] as? [String] == ["Fewer breakouts"])
 }
 
 @Test func askBodyOmitsFaceAndGoalsUnlessUsed() throws {
@@ -44,8 +45,8 @@ import Testing
     let plainObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(plain)) as? [String: Any]
     #expect(plainObject?["face"] == nil)
     #expect(plainObject?["goals"] == nil)
-    let tagged = SkintelAPI.AssistantBody(messages: turns, routine: routine, model: "luna", tagged: [], face: true, goals: ["Less shine"])
+    let tagged = SkintelAPI.AssistantBody(messages: turns, routine: routine, model: "luna", tagged: [], face: true, goals: ["Fewer breakouts"])
     let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(tagged)) as? [String: Any]
     #expect(object?["face"] as? Bool == true)
-    #expect(object?["goals"] as? [String] == ["Less shine"])
+    #expect(object?["goals"] as? [String] == ["Fewer breakouts"])
 }

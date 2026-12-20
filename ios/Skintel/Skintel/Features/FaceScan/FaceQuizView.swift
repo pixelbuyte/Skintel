@@ -66,7 +66,7 @@ enum FaceQuestions {
             FaceQuestion(id: FaceGoal.chipKey, title: "What do you want to improve?", hint: "Pick all that apply.",
                          rows: [.init(key: FaceGoal.chipKey, options: FaceGoal.allCases.map(\.label), multi: true)]),
             FaceQuestion(id: "q1", title: "30 minutes after washing, with nothing on, your skin feels…",
-                         rows: [.init(key: "q1", options: ["Tight", "Comfortable", "Shiny on the T-zone", "Shiny all over"])]),
+                         rows: [.init(key: "q1", options: ["Tight", "Comfortable", "Oily on the T-zone", "Oily all over"])]),
             FaceQuestion(id: "q2", title: "Do products sting or burn when you put them on?",
                          rows: [.init(key: "q2", options: ["Never", "Sometimes", "Often", "Only certain ones"])]),
             FaceQuestion(id: "q3", title: "Which actives are you using right now?", hint: shelfHint ?? "Pick all that apply.",
@@ -102,8 +102,9 @@ enum FaceQuestions {
                          rows: [.init(key: "q10", options: ["Yes", "Sometimes", "No", "Not sure"])]),
             FaceQuestion(id: "q11", title: "Does your face flush with any of these?", hint: "Pick all that apply.",
                          rows: [.init(key: "q11", options: ["Heat", "Spicy food", "Alcohol", "None"], multi: true, exclusive: ["None"])]),
-            FaceQuestion(id: "q12", title: "By early afternoon, does shine come through your SPF?",
-                         rows: [.init(key: "q12", options: ["Most days", "Sometimes", "No", "I don't wear SPF"])]),
+            FaceQuestion(id: "q12", title: "By early afternoon, does your face feel oily?",
+                         hint: "How it feels to you, not how it looks in a photo.",
+                         rows: [.init(key: "q12", options: ["Most days", "Sometimes", "No", "Not sure"])]),
             FaceQuestion(id: "q13", title: "How hot are your showers?",
                          rows: [.init(key: "q13", options: ["Hot", "Warm", "Cool"])]),
             FaceQuestion(id: "q14", title: "Which of these are part of your week?", hint: "Pick all that apply.",
@@ -149,9 +150,9 @@ enum FaceQuestions {
     static func prefill(profile: SkinProfile, triggerNames: [String], shelfActives: [String] = []) -> [String: Set<String>] {
         var out: [String: Set<String>] = [:]
         switch profile.skinType {
-        case .oily?: out["q1"] = ["Shiny all over"]
+        case .oily?: out["q1"] = ["Oily all over"]
         case .dry?: out["q1"] = ["Tight"]
-        case .combination?: out["q1"] = ["Shiny on the T-zone"]
+        case .combination?: out["q1"] = ["Oily on the T-zone"]
         case .normal?: out["q1"] = ["Comfortable"]
         case .sensitive?, nil: break
         }
@@ -192,10 +193,10 @@ enum FaceQuestions {
             switch goal {
             case .fewerBreakouts: return concerns.contains(.breakouts)
             case .calmerRedness: return concerns.contains(.redness)
-            case .lessShine: return concerns.contains(.oiliness)
             case .fadeMarks: return concerns.contains(.darkSpots)
             case .smootherTexture: return concerns.contains(.texture)
-            case .smallerPores, .moreGlow, .simplerRoutine, .justCurious: return false
+            case .smallerPores: return concerns.contains(.oiliness)
+            case .lessDryness, .moreGlow, .simplerRoutine, .justCurious: return false
             }
         }
     }
@@ -539,7 +540,7 @@ struct FaceQuizView: View {
                 VStack(alignment: .leading, spacing: SKSpace.xs) {
                     Text("Go deeper · \(deep.count) more questions, about 90 s").font(SKFont.sans(16, weight: .semibold, relativeTo: .body))
                         .foregroundStyle(SKColor.ink)
-                    Text("Sharper on breakout timing, flushing, shine during the day, sleep and diet triggers.")
+                    Text("Sharper on breakout timing, flushing, oil through the day, sleep and diet triggers.")
                         .font(SKFont.sans(13, relativeTo: .footnote)).foregroundStyle(SKColor.muted)
                 }
                 .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)

@@ -91,7 +91,8 @@ struct InsightsFaceScanCard: View {
         }
         let finding: String = {
             guard let read = newest.zone(zone) else { return "Not read" }
-            if read.isClear { return "All five reads clear" }
+            if let top = FaceZoneWords.counted(read, limit: 1).first { return top.kind.phrase(top.count) }
+            if read.isClear { return "All clear" }
             return read.topFinding?.metric.label ?? "Not read"
         }()
         return HStack(spacing: 0) {

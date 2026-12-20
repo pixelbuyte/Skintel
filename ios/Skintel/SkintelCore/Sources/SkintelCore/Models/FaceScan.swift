@@ -36,24 +36,81 @@ public enum FaceZone: String, Codable, Sendable, Hashable, CaseIterable, Identif
     }
 }
 
-/// The five 0-100 scores every zone carries. Higher means more of the thing. Raw values are the
-/// wire keys. Wording stays cosmetic (PRO-SPEC §6).
+/// The six 0-100 readings every zone carries. Higher means more of the thing. Raw values are the
+/// wire keys. Wording stays cosmetic (PRO-SPEC §6). `allCases` is the order a screen lists them in.
+///
+/// There is no shine (founder, Dec 2026): a photo's shine shows the room's light, not the skin. The
+/// server no longer reads it, and a `shine` score in a stored or older answer is dropped on decode
+/// like any unknown key, so it can never reach a screen.
 public enum FaceMetric: String, Codable, Sendable, Hashable, CaseIterable, Identifiable {
-    case redness
-    case shine
     case raisedBlemishes = "raised_blemishes"
+    case pores
     case flatMarks = "flat_marks"
+    case redness
     case texture
+    case dryness
 
     public var id: String { rawValue }
 
     public var label: String {
         switch self {
+        case .raisedBlemishes: "Breakouts"
+        case .pores: "Clogged pores"
+        case .flatMarks: "Marks"
         case .redness: "Redness"
-        case .shine: "Shine"
-        case .raisedBlemishes: "Raised blemishes"
-        case .flatMarks: "Flat marks"
         case .texture: "Texture"
+        case .dryness: "Dry patches"
+        }
+    }
+}
+
+/// What a read counts, one by one, in each zone (PRO-SPEC §5: "blemish count per zone"). Raw values
+/// are the wire keys of a zone's `counts`, the same words as `FaceRegion.Kind`. Texture is a reading,
+/// not something you can count, so it has no kind here.
+public enum FaceSpotKind: String, Codable, Sendable, Hashable, CaseIterable, Identifiable {
+    case raisedBlemish = "raised_blemish"
+    case cloggedPore = "clogged_pore"
+    case redMark = "red_mark"
+    case brownMark = "brown_mark"
+
+    public var id: String { rawValue }
+
+    /// The most a read sends per kind per zone; the server clamps to the same.
+    public static let maxCount = 30
+
+    /// Breakouts and clogged pores: what the Day 3 breakout pattern is built from. Marks are what
+    /// a breakout leaves behind, so they are counted but are not part of the pattern.
+    public static let blemishes: Set<FaceSpotKind> = [.raisedBlemish, .cloggedPore]
+
+    /// The plural title a screen shows: "Breakouts".
+    public var label: String {
+        switch self {
+        case .raisedBlemish: "Breakouts"
+        case .cloggedPore: "Clogged pores"
+        case .redMark: "Red marks"
+        case .brownMark: "Brown marks"
+        }
+    }
+
+    /// "breakout" for one, "breakouts" for any other count.
+    public func noun(_ count: Int) -> String {
+        switch self {
+        case .raisedBlemish: count == 1 ? "breakout" : "breakouts"
+        case .cloggedPore: count == 1 ? "clogged pore" : "clogged pores"
+        case .redMark: count == 1 ? "red mark" : "red marks"
+        case .brownMark: count == 1 ? "brown mark" : "brown marks"
+        }
+    }
+
+    /// "1 breakout", "3 breakouts", "0 red marks".
+    public func phrase(_ count: Int) -> String { "\(count) \(noun(count))" }
+
+    /// The reading the same thing shows up in.
+    public var metric: FaceMetric {
+        switch self {
+        case .raisedBlemish: .raisedBlemishes
+        case .cloggedPore: .pores
+        case .redMark, .brownMark: .flatMarks
         }
     }
 }
@@ -174,16 +231,22 @@ public struct FaceZoneResult: Codable, Sendable, Hashable, Identifiable {
     public let scores: [FaceMetric: Int]
     public let regions: [FaceRegion]
     public let note: String?
+    /// How many of each kind the read counted in this zone, 0...30. Empty for reads from before
+    /// counts existed; a kind the server did not send is absent, never zero.
+    public let counts: [FaceSpotKind: Int]
 
     public var id: FaceZone { zone }
 
-    /// Scores are clamped here too, so no `FaceZoneResult` can hold a value outside 0...100, and a
-    /// blank `note` (empty or only whitespace) becomes nil so a screen never shows an empty line.
-    public init(zone: FaceZone, scores: [FaceMetric: Int] = [:], regions: [FaceRegion] = [], note: String? = nil) {
+    /// Scores are clamped here too, so no `FaceZoneResult` can hold a value outside 0...100 (counts
+    /// outside 0...30), and a blank `note` (empty or only whitespace) becomes nil so a screen never
+    /// shows an empty line.
+    public init(zone: FaceZone, scores: [FaceMetric: Int] = [:], regions: [FaceRegion] = [], note: String? = nil,
+                counts: [FaceSpotKind: Int] = [:]) {
         self.zone = zone
         self.scores = scores.mapValues { min(max($0, 0), 100) }
         self.regions = regions
         self.note = note.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
+        self.counts = counts.mapValues { min(max($0, 0), FaceSpotKind.maxCount) }
     }
 
     /// Rounds to the nearest integer (halves away from zero) and clamps to 0...100.
@@ -193,7 +256,7 @@ public struct FaceZoneResult: Codable, Sendable, Hashable, Identifiable {
         return Int(min(max(raw.rounded(), 0), 100))
     }
 
-    enum CodingKeys: String, CodingKey { case zone, scores, regions, note }
+    enum CodingKeys: String, CodingKey { case zone, scores, regions, note, counts }
 
     /// Throws only when `zone` is missing or not one of the five known zones;
     /// `FaceScanResult` drops such zones and keeps the rest.
@@ -202,15 +265,23 @@ public struct FaceZoneResult: Codable, Sendable, Hashable, Identifiable {
         let zone = try c.decode(FaceZone.self, forKey: .zone)
         var scores: [FaceMetric: Int] = [:]
         // `[FaceMetric: Int]` would not decode from a JSON object (Swift only does that for
-        // String/Int keys), so read string keys and map them. Unknown keys and non-numbers are dropped.
+        // String/Int keys), so read string keys and map them. Unknown keys (an older read's
+        // `shine` among them) and non-numbers are dropped.
         let raw = (try? c.decode([String: Lossy<Double>].self, forKey: .scores)) ?? [:]
         for (key, box) in raw {
             guard let metric = FaceMetric(rawValue: key), let value = box.value, value.isFinite else { continue }
             scores[metric] = Self.clampScore(value)
         }
+        var counts: [FaceSpotKind: Int] = [:]
+        let rawCounts = (try? c.decode([String: Lossy<Double>].self, forKey: .counts)) ?? [:]
+        for (key, box) in rawCounts {
+            guard let kind = FaceSpotKind(rawValue: key), let value = box.value, value.isFinite else { continue }
+            counts[kind] = Self.clampCount(value)
+        }
         self.init(zone: zone, scores: scores,
                   regions: c.lossyArray(FaceRegion.self, forKey: .regions),
-                  note: c.lenient(String.self, forKey: .note))
+                  note: c.lenient(String.self, forKey: .note),
+                  counts: counts)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -221,10 +292,22 @@ public struct FaceZoneResult: Codable, Sendable, Hashable, Identifiable {
         try c.encode(wire, forKey: .scores)
         try c.encode(regions, forKey: .regions)
         try c.encodeIfPresent(note, forKey: .note)
+        if !counts.isEmpty {
+            var wireCounts: [String: Int] = [:]
+            for (kind, value) in counts { wireCounts[kind.rawValue] = value }
+            try c.encode(wireCounts, forKey: .counts)
+        }
     }
 
-    /// Ties go to the first metric here: shine moves most with lighting, so it comes last.
-    public static let findingOrder: [FaceMetric] = [.raisedBlemishes, .flatMarks, .redness, .texture, .shine]
+    /// Rounds to the nearest whole number and clamps to 0...30, like `clampScore`.
+    public static func clampCount(_ raw: Double) -> Int {
+        guard raw.isFinite else { return raw > 0 ? FaceSpotKind.maxCount : 0 }
+        return Int(min(max(raw.rounded(), 0), Double(FaceSpotKind.maxCount)))
+    }
+
+    /// Ties go to the first metric here: what a person can act on first, dryness (which moves with
+    /// the weather) last.
+    public static let findingOrder: [FaceMetric] = [.raisedBlemishes, .pores, .flatMarks, .redness, .texture, .dryness]
 
     /// The zone's strongest metric and its score, ties broken by `findingOrder`; nil with no scores.
     public var topFinding: (metric: FaceMetric, score: Int)? {
@@ -240,6 +323,15 @@ public struct FaceZoneResult: Codable, Sendable, Hashable, Identifiable {
     public var isClear: Bool {
         !scores.isEmpty && scores.values.allSatisfy { $0 < FaceCalibration.someFrom }
     }
+
+    /// One kind's count, or nil when the read did not count it.
+    public func count(_ kind: FaceSpotKind) -> Int? { counts[kind] }
+
+    /// Everything counted here (or only `kinds`), or nil when none of them was counted.
+    public func spotCount(_ kinds: Set<FaceSpotKind> = Set(FaceSpotKind.allCases)) -> Int? {
+        let values = kinds.compactMap { counts[$0] }
+        return values.isEmpty ? nil : values.reduce(0, +)
+    }
 }
 
 // MARK: - Day 7 report and routine
@@ -247,9 +339,9 @@ public struct FaceZoneResult: Codable, Sendable, Hashable, Identifiable {
 /// The Day 7 synthesis (`stage: "report"`). Every word field falls back to `.unknown`; a report
 /// from a newer server never fails to decode.
 public struct FaceReport: Codable, Sendable, Hashable {
-    /// Where shine sits. The wire values are `dry | normal | combination | oily`, and
-    /// `FaceCalibration`'s Day 3 read returns this same type, so both screens share one vocabulary.
-    /// "balanced" also decodes, as `.normal`.
+    /// How oily the skin is through the day. The wire values are `dry | normal | combination | oily`;
+    /// "balanced" also decodes, as `.normal`. Since Dec 2026 the report writes it from the person's
+    /// answers (a photo's shine shows the light, not oil), so a screen says it came from them.
     public enum OilPattern: String, Codable, Sendable, Hashable, CaseIterable {
         case oily, dry, combination, normal, unknown
 
@@ -538,6 +630,60 @@ public struct FaceScanResult: Codable, Sendable, Hashable {
     /// One score, or nil when the zone or metric is absent.
     public func score(_ metric: FaceMetric, in zone: FaceZone) -> Int? {
         self.zone(zone)?.scores[metric]
+    }
+
+    /// Whether any zone carries counts (reads from before Dec 2026 carry none).
+    public var hasCounts: Bool { zones.contains { !$0.counts.isEmpty } }
+
+    /// The face's total for `kinds` (all four by default), or nil when no zone counted any of them.
+    public func spotCount(_ kinds: Set<FaceSpotKind> = Set(FaceSpotKind.allCases)) -> Int? {
+        let values = zones.compactMap { $0.spotCount(kinds) }
+        return values.isEmpty ? nil : values.reduce(0, +)
+    }
+
+    /// What changed, zone by zone and kind by kind, since an earlier read: only counts both reads
+    /// carry, only real changes. Biggest change first; ties keep zone order, then kind order.
+    public func spotChanges(since earlier: FaceScanResult) -> [FaceSpotChange] {
+        var out: [FaceSpotChange] = []
+        for zone in FaceZone.allCases {
+            guard let now = self.zone(zone), let then = earlier.zone(zone) else { continue }
+            for kind in FaceSpotKind.allCases {
+                guard let after = now.counts[kind], let before = then.counts[kind], after != before else { continue }
+                out.append(FaceSpotChange(zone: zone, kind: kind, before: before, after: after))
+            }
+        }
+        // `sorted` is not stable, so the tie-break is spelled out.
+        let zoneRank = Dictionary(uniqueKeysWithValues: FaceZone.allCases.enumerated().map { ($1, $0) })
+        let kindRank = Dictionary(uniqueKeysWithValues: FaceSpotKind.allCases.enumerated().map { ($1, $0) })
+        return out.sorted { a, b in
+            if abs(a.delta) != abs(b.delta) { return abs(a.delta) > abs(b.delta) }
+            if a.zone != b.zone { return zoneRank[a.zone, default: 0] < zoneRank[b.zone, default: 0] }
+            return kindRank[a.kind, default: 0] < kindRank[b.kind, default: 0]
+        }
+    }
+}
+
+/// One count that moved between two reads: "Chin · 2 more breakouts".
+public struct FaceSpotChange: Sendable, Hashable {
+    public let zone: FaceZone
+    public let kind: FaceSpotKind
+    public let before: Int
+    public let after: Int
+
+    public init(zone: FaceZone, kind: FaceSpotKind, before: Int, after: Int) {
+        self.zone = zone
+        self.kind = kind
+        self.before = before
+        self.after = after
+    }
+
+    /// Negative is fewer.
+    public var delta: Int { after - before }
+
+    /// "2 more breakouts", "1 fewer red mark".
+    public var phrase: String {
+        let n = abs(delta)
+        return "\(n) \(delta < 0 ? "fewer" : "more") \(kind.noun(n))"
     }
 }
 
