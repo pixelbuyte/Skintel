@@ -59,11 +59,12 @@ number (§6). Zones: `forehead, nose, left_cheek, right_cheek, chin`.
   "quality": { "ok": true, "issues": [] },            // "too_dark" | "face_turned" | "filter" | "blurry" | "multiple_faces"
   "zones": [
     { "zone": "chin",
-      "scores": { "redness": 34, "shine": 12, "raised_blemishes": 41, "flat_marks": 22, "texture": 18 },  // 0–100
+      "scores": { "redness": 34, "raised_blemishes": 41, "flat_marks": 22, "texture": 18, "pores": 30, "dryness": 5 },  // 0–100
+      "counts": { "raised_blemish": 3, "clogged_pore": 2, "red_mark": 1, "brown_mark": 0 },  // every stage, 0–30 each (Dec 2026)
       "regions": [ { "kind": "raised_blemish", "box": [0.42, 0.61, 0.08, 0.07] } ],                       // baseline/final only, normalised x,y,w,h in the crop, approximate
       "note": "A few raised blemishes along the jawline." }
   ],
-  "summary": "Mostly calm. Shine on the T-zone, a few blemishes on the chin.",
+  "summary": "Three raised bumps on the chin and a few clogged-looking pores on the nose.",
   "disclaimer": "A cosmetic read of a photo, not a diagnosis."
 }
 // stage "report" adds: { "report": { "oil_pattern": "combination", "redness": "steady|variable", "barrier": "steady|less_steady",
@@ -121,7 +122,7 @@ number (§6). Zones: `forehead, nose, left_cheek, right_cheek, chin`.
 4. **Deep dive Q8–Q19 (opt-in, capped at 19 total):**
    - Q8 tiny same-size itchy bumps (forehead/chest) · Q9 deep sore bumps vs small clogged pores · Q10 breakouts
      around the jaw that follow a monthly cycle · Q11 flushing (heat, spicy food, alcohol);
-   - Q12 shine by early afternoon through SPF · Q13 hot showers · Q14 sweat, helmets, masks, pillowcase changes ·
+   - Q12 how oily the face feels by early afternoon · Q13 hot showers · Q14 sweat, helmets, masks, pillowcase changes ·
      Q15 climate and air conditioning;
    - Q16 whey, dairy, B12 or biotin supplements · Q17 daily SPF habit · Q18 sleep and stress · Q19 open voice or
      text note.
@@ -132,7 +133,7 @@ number (§6). Zones: `forehead, nose, left_cheek, right_cheek, chin`.
 | Unlock | Needs | What it shows | How it's computed |
 |---|---|---|---|
 | Day 1 | Sweep + Q1–Q7 | 3D face map, blemish count per zone, starter routine | Tier 2a + answers + hard locks |
-| Day 3 | 3 daily scans | Oil pattern: where shine sits | T-zone vs cheek shine across 3 scans, so one sweaty or humid morning doesn't decide it |
+| Day 3 | 3 daily scans | Breakout pattern: where breakouts and clogged pores sit (was "Oil pattern: where shine sits" until Dec 2026) | Counts per zone added up across 3 scans, so one bad morning doesn't decide it: chin, cheeks or T-zone when one holds half, else "all over"; under two a day is "few" |
 | Day 5 | 5 daily scans | Redness baseline, barrier steadiness | Variance of cheek/nose redness across 5 scans; a spike after a logged hot shower or workout counts as temporary |
 | Day 7 | 7 scans incl. a final sweep | Full skin report: marks fading/steady/more, suggested active, final routine | Tier 2a on Day 7 crops + Day 1 crops (from device) → tier 3 synthesis |
 
@@ -151,7 +152,8 @@ number (§6). Zones: `forehead, nose, left_cheek, right_cheek, chin`.
 | lesions, papules, micro-comedones, PIE/PIH, atrophic scarring | raised blemishes, clogged pores, red marks, brown marks, uneven texture | Same reason. Wire keys stay cosmetic too (§3). |
 | "85% calibrated" / "99% precision" | "Core profile done" / "Go deeper" | No measured accuracy exists. 1.4.1 requires disclosed methodology behind accuracy claims. Revisit once the eval set has numbers. |
 | "Barrier Stability %", "Healing Velocity Score" | "Barrier looks steady / less steady", "Marks: fading / steady / more" | A photo-based percentage is invented precision. 0–100 stays on the wire for trends; screens show words + glyph + trend. Founder can revisit after the eval. |
-| "Baumann skin subtype" | Skinstel's own summary (oil pattern, sensitivity, mark colour) | "BAUMANN SKIN TYPES" is a registered mark (MetaBeauty, Inc.) and the quiz is licensed. Don't use the name or the 16-type questionnaire without a licence (check with counsel). |
+| "Baumann skin subtype" | Skinstel's own summary (breakout pattern, sensitivity, mark colour; skin type from the answers) | "BAUMANN SKIN TYPES" is a registered mark (MetaBeauty, Inc.) and the quiz is licensed. Don't use the name or the 16-type questionnaire without a licence (check with counsel). |
+| A "Shine" reading from the photo | No shine at all; counts per zone (breakouts, clogged pores, red and brown marks) plus `pores` and `dryness` readings | Founder (Dec 2026): a photo's shine shows the room's light, not the skin, so it told people nothing useful. The server no longer asks for it and drops any sentence about shine, glare or oiliness from a photo read; the app drops a stored `shine` score on decode. The report's oil pattern now comes from the answers (Q1, Q12). |
 | "Active ingredient prescription" | "Suggested active" from the allow-list (§3) | Not a prescriber. |
 | "Fungal acne (malassezia) check", "Accutane" | Q8 as a pattern question; Q5 "prescription skin medicine" | Never tells someone they have a condition. Locks remove ingredients and say "check with your doctor". |
 | "Encrypted, zero-data-retention" | Same, once §2 ships | It has to be literally true before it's copy. |

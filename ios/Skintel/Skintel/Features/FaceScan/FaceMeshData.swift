@@ -167,6 +167,29 @@ struct FaceZoneLevels: Sendable, Hashable {
     init(levels: [FaceZone: Int]) { self.levels = levels }
 }
 
+/// Counts in the screens' words, shared by the map labels, the zone rows and the cards.
+enum FaceZoneWords {
+    /// A zone's non-zero counts, most first (ties in kind order), at most `limit`.
+    static func counted(_ zone: FaceZoneResult, limit: Int) -> [(kind: FaceSpotKind, count: Int)] {
+        let found: [(offset: Int, kind: FaceSpotKind, count: Int)] = FaceSpotKind.allCases.enumerated().compactMap { item in
+            guard let n = zone.counts[item.element], n > 0 else { return nil }
+            return (item.offset, item.element, n)
+        }
+        let ranked = found.sorted { $0.count != $1.count ? $0.count > $1.count : $0.offset < $1.offset }
+        return ranked.prefix(max(limit, 0)).map { (kind: $0.kind, count: $0.count) }
+    }
+
+    /// Each zone's total for `kinds` in one read, 0 where it counted none of them. A zone that
+    /// appears twice keeps its first entry, as `FaceScanResult.zone(_:)` does.
+    static func perZone(_ result: FaceScanResult, _ kinds: Set<FaceSpotKind>) -> [FaceZone: Int] {
+        var out: [FaceZone: Int] = [:]
+        for zone in result.zones where out[zone.zone] == nil {
+            out[zone.zone] = zone.spotCount(kinds) ?? 0
+        }
+        return out
+    }
+}
+
 /// A label drawn beside the map with a leader line to its zone.
 struct FaceMeshLabel: Sendable, Hashable {
     enum Side: Sendable, Hashable { case leading, trailing }

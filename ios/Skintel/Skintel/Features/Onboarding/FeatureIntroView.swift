@@ -21,11 +21,11 @@ struct FeatureIntroView: View {
 
     private static let demo: [DemoZone] = [
         DemoZone(zone: .nose, level: 1,
-                 label: FaceMeshLabel(zone: .nose, title: "NOSE & T-ZONE", value: "SHINE · SOME", side: .trailing, y: 0.34, hot: false)),
+                 label: FaceMeshLabel(zone: .nose, title: "NOSE & T-ZONE", value: "4 CLOGGED PORES", side: .trailing, y: 0.34, hot: false)),
         DemoZone(zone: .rightCheek, level: 1,
                  label: FaceMeshLabel(zone: .rightCheek, title: "RIGHT CHEEK", value: "REDNESS · SOME", side: .trailing, y: 0.62, hot: false)),
         DemoZone(zone: .chin, level: 2,
-                 label: FaceMeshLabel(zone: .chin, title: "CHIN", value: "BLEMISHES · NOTICEABLE", side: .leading, y: 0.84, hot: true)),
+                 label: FaceMeshLabel(zone: .chin, title: "CHIN", value: "3 BREAKOUTS", side: .leading, y: 0.84, hot: true)),
         DemoZone(zone: .forehead, level: 0,
                  label: FaceMeshLabel(zone: .forehead, title: "FOREHEAD", value: "CLEAR", side: .leading, y: 0.16, hot: false)),
     ]

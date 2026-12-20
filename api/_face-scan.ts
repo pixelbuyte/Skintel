@@ -17,13 +17,17 @@ import { getServiceClient, getUserFromAuthHeader, json } from './_lib.js';
  *    timed out or closed the screen mid-read gets the answer back with GET (`latestScan`).
  *
  * Request:  { stage, cycleId, day, images, goals?, answers?, history?, profile?, shelf?, triggers? }
- *  - `goals` (baseline and final only): up to 6 of the person's own picks ("Less shine"), 60
+ *  - `goals` (baseline and final only): up to 6 of the person's own picks ("Fewer breakouts"), 60
  *    characters each, put into the prompt as data so the tips start with what they asked for.
  *  - Images: daily 1, baseline up to 8, final up to 13 (zone crops may carry `from: "day1"`),
  *    report none. Per-image and total size caps below. JPEG or PNG, raw base64.
  *  - The report stage alone reads answers (`answers.locks` is required), history, profile, shelf
  *    and triggers; the photo stages ignore them.
  * Response: PRO-SPEC §3 shape, validated and clamped here. Never the model's raw text.
+ *  - Each zone carries 0-100 `scores` for the six readings in METRICS and, every stage, `counts`:
+ *    how many breakouts, clogged-looking pores, red marks and brown marks the model can see there
+ *    (0-30 each; PRO-SPEC §5 "blemish count per zone"). Shine is not read (founder, Dec 2026: it
+ *    shows the room's light, not the skin), and a `shine` score the model still sends is dropped.
  *  - `tips` (baseline and final only; absent when empty): up to 3 `{ title, why, zone?, metric? }`
  *    cosmetic suggestions. Title <= 60 and why <= 160 characters; an unknown zone or metric is left
  *    out; a tip with banned or numeric wording, a medicine, or a retinoid/salicylic acid is dropped.
@@ -35,8 +39,10 @@ export type FaceStage = 'baseline' | 'daily' | 'final' | 'report';
 
 const STAGES: readonly FaceStage[] = ['baseline', 'daily', 'final', 'report'];
 const ZONES = ['forehead', 'nose', 'left_cheek', 'right_cheek', 'chin'] as const;
-const METRICS = ['redness', 'shine', 'raised_blemishes', 'flat_marks', 'texture'] as const;
+const METRICS = ['redness', 'raised_blemishes', 'flat_marks', 'texture', 'pores', 'dryness'] as const;
 const REGION_KINDS = ['raised_blemish', 'clogged_pore', 'red_mark', 'brown_mark', 'uneven_texture'] as const;
+/** What is counted per zone: the region kinds you can count one by one (texture can't be). */
+const COUNT_KINDS = ['raised_blemish', 'clogged_pore', 'red_mark', 'brown_mark'] as const;
 const QUALITY_ISSUES = ['too_dark', 'face_turned', 'filter', 'blurry', 'multiple_faces'] as const;
 const ROLES = ['front', 'left45', 'right45', 'zone'] as const;
 const LOCK_IDS = ['pregnant_or_trying', 'breastfeeding', 'skin_medicine'] as const;
@@ -48,6 +54,7 @@ const MARKS = ['fading', 'steady', 'more'] as const;
 type Zone = (typeof ZONES)[number];
 type Metric = (typeof METRICS)[number];
 type RegionKind = (typeof REGION_KINDS)[number];
+type CountKind = (typeof COUNT_KINDS)[number];
 type Role = (typeof ROLES)[number];
 
 export const FACE_DAILY_LIMIT = 8;
@@ -64,6 +71,7 @@ const MAX_TOTAL_B64 = 3_500_000;
 const MAX_REPORT_DATA_CHARS = 60_000;
 const MAX_DAY = 31;
 const MAX_REGIONS = 6; // per zone; the prompt says the same
+const MAX_COUNT = 30; // per kind per zone; past this a count adds nothing a person can use
 const MAX_TIPS = 3;
 const TIP_TITLE_MAX = 60;
 const TIP_WHY_MAX = 160;
@@ -85,25 +93,27 @@ type StagePlan = {
 };
 
 const PLANS: Record<FaceStage, StagePlan> = {
-  // Founder (Oct 26): no Argon. Day 1 on Argon high took ~35 s; Flash is the read for every stage
-  // with photos. Day 1 thinks at medium to keep the first wait short; Day 7, which compares
-  // against Day 1, thinks at high.
+  // Founder (Oct 26): no Argon. Day 1 on Argon high took ~35 s. Founder (Dec 2026): a better read,
+  // so the sweeps lead with Gemini 4 Hydrogen (the Gemini 4 family's fast, low-cost model; same
+  // Google AI Studio / Vertex endpoints and ZDR routing as Flash), then 3.8 Flash, then the
+  // 3.5 Flash that served every read before. Daily photos lead with 3.8 Flash. Day 1 thinks at
+  // medium to keep the first wait short; Day 7, which compares against Day 1, thinks at high.
   baseline: {
-    models: ['google/gemini-3.5-flash', 'google/gemini-3.1-flash-lite'],
+    models: ['google/gemini-4-hydrogen', 'google/gemini-3.8-flash', 'google/gemini-3.5-flash'],
     reasoning: { effort: 'medium' },
     maxTokens: 10_000,
     timeoutMs: 50_000,
     minRetryMs: 20_000,
   },
   final: {
-    models: ['google/gemini-3.5-flash', 'google/gemini-3.1-flash-lite'],
+    models: ['google/gemini-4-hydrogen', 'google/gemini-3.8-flash', 'google/gemini-3.5-flash'],
     reasoning: { effort: 'high' },
     maxTokens: 10_000,
     timeoutMs: 50_000,
     minRetryMs: 20_000,
   },
   daily: {
-    models: ['google/gemini-3.5-flash', 'google/gemini-3.1-flash-lite'],
+    models: ['google/gemini-3.8-flash', 'google/gemini-3.5-flash', 'google/gemini-3.1-flash-lite'],
     maxTokens: 2_500,
     timeoutMs: 25_000,
     minRetryMs: 6_000,
@@ -459,6 +469,8 @@ type Region = { kind: RegionKind; box: [number, number, number, number] };
 type ZoneResult = {
   zone: Zone;
   scores: Partial<Record<Metric, number>>;
+  /** Absent when the model sent no usable count for the zone. */
+  counts?: Partial<Record<CountKind, number>>;
   regions?: Region[];
   note: string;
 };
@@ -500,6 +512,30 @@ function parseBox(v: unknown): Region['box'] | null {
   return [round(x, 3), round(y, 3), round(w, 3), round(h, 3)];
 }
 
+// Shine, glare and oiliness in a photo show the room's light, not the skin (founder, Dec 2026), so a
+// photo read never reports them: a sentence in a note or summary that does is dropped, and so is a tip.
+const LIGHT_RE = /\b(?:shine|shiny|shininess|sheen|glare|glossy|greasy|greasiness|oily|oiliness|blot|blotting)\b/i;
+
+function withoutLightWords(text: string): string {
+  if (!LIGHT_RE.test(text)) return text;
+  return text
+    .split(/(?<=[.!?])\s+/)
+    .filter((sentence) => !LIGHT_RE.test(sentence))
+    .join(' ')
+    .trim();
+}
+
+/** Whole numbers 0-30 per kind; unknown kinds and non-numbers are dropped. Null when none is usable. */
+function parseCounts(v: unknown): ZoneResult['counts'] | null {
+  if (!isRecord(v)) return null;
+  const counts: Partial<Record<CountKind, number>> = {};
+  for (const kind of COUNT_KINDS) {
+    const n = toNumber(v[kind]);
+    if (n !== null) counts[kind] = clamp(Math.round(n), 0, MAX_COUNT);
+  }
+  return Object.keys(counts).length ? counts : null;
+}
+
 function parseZones(v: unknown, withRegions: boolean): ZoneResult[] {
   if (!Array.isArray(v)) return [];
   const seen = new Set<Zone>();
@@ -517,7 +553,9 @@ function parseZones(v: unknown, withRegions: boolean): ZoneResult[] {
     }
     if (Object.keys(scores).length === 0) continue;
     seen.add(zone);
-    const result: ZoneResult = { zone, scores, note: cleanText(item.note, 200) };
+    const result: ZoneResult = { zone, scores, note: withoutLightWords(cleanText(item.note, 200)) };
+    const counts = parseCounts(item.counts);
+    if (counts) result.counts = counts;
     if (withRegions) {
       const regions: Region[] = [];
       for (const r of Array.isArray(item.regions) ? item.regions : []) {
@@ -550,7 +588,7 @@ function parseTips(v: unknown): Tip[] {
     const why = cleanText(item.why, 1_000);
     if (!title || title.length > TIP_TITLE_MAX || !why || why.length > TIP_WHY_MAX) continue;
     const text = `${title} ${why}`;
-    if (TIP_UNSAFE_RE.test(text) || RETINOID_RE.test(text) || SALICYLIC_RE.test(text)) continue;
+    if (TIP_UNSAFE_RE.test(text) || RETINOID_RE.test(text) || SALICYLIC_RE.test(text) || LIGHT_RE.test(text)) continue;
     const key = title.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -623,7 +661,9 @@ function parseReport(raw: Record<string, unknown>, locks: Locks): Pick<FaceOutpu
 /** Parse + clamp the model's JSON into the §3 shape. null = unusable (triggers the retry). */
 function validateOutput(raw: unknown, stage: FaceStage, locks: Locks): FaceOutput | null {
   if (!isRecord(raw)) return null;
-  const summary = cleanText(raw.summary, 400);
+  const said = cleanText(raw.summary, 400);
+  // A photo read's summary loses any sentence about shine; the report's summary may quote the answers.
+  const summary = stage === 'report' ? said : withoutLightWords(said) || (said ? COPY.read.summary : '');
 
   if (stage === 'report') {
     const parts = parseReport(raw, locks);
@@ -737,7 +777,7 @@ function applyLockNotes(out: FaceOutput, locks: Locks): FaceOutput {
 // ---------------------------------------------------------------------------------------------
 
 const RULES = `RULES
-- Cosmetic language only. Describe what is visible on the surface of the skin: redness, shine, raised blemishes, clogged-looking pores, flat red or brown marks, uneven texture.
+- Cosmetic language only. Describe what is visible on the surface of the skin: redness, raised blemishes, clogged-looking pores, flat red or brown marks, uneven texture, dry or flaky patches.
 - Never diagnose. Never name a skin condition, disorder or disease. Never suggest a medical treatment or medicine. Never say what causes something.
 - Never guess or mention the person's age, gender, ethnicity, skin tone or any other trait of who they are.
 - Do not use these words in any form: ${BANNED_WORDS.join(', ')}.
@@ -753,9 +793,10 @@ function imageSystem(stage: 'baseline' | 'daily' | 'final'): string {
 ${RULES}
 
 SCORES
-- For each of the five zones (${ZONES.join(', ')}) give five integer scores from 0 to 100, where 0 means nothing visible and 100 means very strong: redness, shine, raised_blemishes (bumps that stand up from the skin), flat_marks (flat red or brown marks left behind), texture (unevenness).
+- For each of the five zones (${ZONES.join(', ')}) give six integer scores from 0 to 100, where 0 means nothing visible and 100 means very strong: redness, raised_blemishes (bumps that stand up from the skin), flat_marks (flat red or brown marks left behind), texture (unevenness), pores (clogged-looking pores: dark or white dots sitting in the pores), dryness (dry, flaky or rough-looking patches).
 - Use the same anchors for every metric: 0-24 nothing, or barely visible; 25-59 visible on a close look; 60-100 easy to see at arm's length. Use the whole range: if something is easy to see at arm's length, score it 60 or more. Score each metric on its own; a zone can be high on one and near 0 on the others.
-- Score only what you can see. Lighting changes shine and redness, so do not over-read one bright patch. Keep your scale steady, because the same scale is used on other days.
+- Never read shine, glow, oiliness or glare: they show the room's light, not the skin. A bright or reflective patch is lighting; do not let it raise redness or any other score.
+- Score only what you can see. Keep your scale steady, because the same scale is used on other days.
 - If a zone has its own close-up crop, score it from that crop. Otherwise use the full views.${
     stage === 'final'
       ? `
@@ -763,17 +804,22 @@ SCORES
       : ''
   }
 
+COUNTS
+- For each zone, count what you can see, one by one: "raised_blemish" (each raised bump or spot), "clogged_pore" (each clearly visible clogged-looking pore, a dark or white dot; where there are a great many tiny ones, count only those you can clearly make out), "red_mark" (each flat red mark), "brown_mark" (each flat brown mark).
+- Whole numbers from 0 to 30; 0 when there are none. Count each spot once, in the zone it sits in. Count only what today's images show, never what hair, glasses or shadow hide.
+- Keep counts and scores consistent: a zone with no raised bumps scores raised_blemishes 0-24, and a zone with several easy-to-see bumps scores it 25 or more.
+
 NOTES AND SUMMARY
-- "note": name the most visible thing in that zone in plain cosmetic words, for example "A few small raised bumps near the jawline." or "Some shine down the centre of the nose." If the zone looks clear and even, say so plainly. Do not default to shine: name whichever of the five things is most visible in that zone.
+- "note": name the most useful thing to know about that zone in plain cosmetic words, with how many where it helps, for example "Three small raised bumps near the jawline." or "A few clogged-looking pores across the nose." If the zone looks clear and even, say so plainly. Never mention shine, glow or oiliness.
 - If hair, glasses, a hand or shadow covers part of a zone, say so in that zone's note, and score only what you can see.
-- "summary": name the one or two most visible things across the whole face in words (no numbers), or say the skin looks clear and even overall.${
+- "summary": name the one or two most visible things across the whole face, with how many and where when that helps (for example "Four raised bumps, mostly on the chin, and a few red marks on the left cheek."), or say the skin looks clear and even overall. A count in words or digits is fine; a score or percentage is not.${
     withTips
       ? `
 
 TIPS
 - Give up to 3 short, practical, cosmetic suggestions tied to what is visible in this read, most useful first. Each has a "title" (at most 60 characters) and a "why" (one plain sentence, at most 160 characters) that points to what you can see. Add "zone" and/or "metric" only when the tip is about one area or one of the five things.
-- Example, only if it matches what you see: { "title": "Blot, don't scrub, the T-zone", "why": "There is some shine down your nose; a light gel moisturiser and blotting papers keep it down without drying the skin.", "zone": "nose", "metric": "shine" }
-- Good topics: a gentle cleanser, a light or richer moisturiser, SPF 30+ every morning, niacinamide, blotting papers, keeping hands off bumps and marks.
+- Example, only if it matches what you see: { "title": "Hands off the chin", "why": "There are a few raised bumps on your chin; leaving them alone helps them settle without leaving marks.", "zone": "chin", "metric": "raised_blemishes" }
+- Good topics: a gentle cleanser, a light or richer moisturiser (richer where there are dry patches), SPF 30+ every morning so marks fade, niacinamide, keeping hands off bumps and marks, washing off sweat and makeup before bed.
 - If the skin looks clear, the tips are about keeping it that way (SPF daily, a gentle cleanser).
 - When the person's goals are given, start with a tip for their first goal, then the others, but only where the photos give you something to point to; never claim to see something you can't. A goal like "Just know my skin" needs no tip of its own.
 - Never suggest medicine. Never suggest retinol or any retinoid, or salicylic acid: the person's health details are not known here. Never say what causes something. Words only, no percentages or scores.
@@ -791,7 +837,8 @@ OUTPUT
   "zones": [
     {
       "zone": "forehead" | "nose" | "left_cheek" | "right_cheek" | "chin",
-      "scores": { "redness": 0-100, "shine": 0-100, "raised_blemishes": 0-100, "flat_marks": 0-100, "texture": 0-100 },${
+      "scores": { "redness": 0-100, "raised_blemishes": 0-100, "flat_marks": 0-100, "texture": 0-100, "pores": 0-100, "dryness": 0-100 },
+      "counts": { ${COUNT_KINDS.map((k) => `"${k}": 0-${MAX_COUNT}`).join(', ')} },${
         withRegions
           ? `
       "regions": [ { "kind": ${REGION_KINDS.map((k) => `"${k}"`).join(' | ')}, "box": [x, y, width, height] } ],`
@@ -856,14 +903,15 @@ ${lockLines.length ? lockLines.map((l) => `- ${l}`).join('\n') : '- None.'}
 - Some shelf products may have been removed because of these locks. Do not mention them.
 
 INPUT
-- The data block holds: profile, answers (questionnaire), history (earlier photo reads: baseline, daily, final, each with per-zone 0-100 scores), shelf (products the person already owns), triggers (things they log).
+- The data block holds: profile, answers (questionnaire), history (earlier photo reads: baseline, daily, final, each with per-zone 0-100 scores and counts of raised blemishes, clogged-looking pores, red marks and brown marks), shelf (products the person already owns), triggers (things they log).
+- Photos do not show oil reliably, so no read holds a shine score; older reads may, and you must ignore it.
 - History may hold only one read. With fewer than three reads, do not claim a trend: use "steady" for redness, barrier and marks.
 
 HOW TO FILL THE REPORT
-- oil_pattern: compare shine in forehead/nose against the cheeks across the reads. dry, normal, combination or oily.
+- oil_pattern: from what the answers say about oil and dryness through the day (for example how oily their face gets by the afternoon), backed by where clogged-looking pores and dry patches sit across the reads. dry, normal, combination or oily. Never from how shiny a photo looks.
 - redness: "variable" only if cheek or nose redness swings clearly between reads. A swing that lines up with a logged hot shower, workout or new product is temporary: still "steady".
 - barrier: "less_steady" if redness is variable or the answers mention stinging or burning; otherwise "steady".
-- marks: compare flat_marks in the first read with the last: "fading" if clearly lower, "more" if clearly higher, otherwise "steady".
+- marks: compare flat_marks and the red and brown mark counts in the first read with the last: "fading" if clearly lower, "more" if clearly higher, otherwise "steady".
 - suggested_active: at most one, chosen only from ${allowed.length ? allowed.map((a) => a.name).join(', ') : '(nothing: use null)'}.${activeNotes} Use null if no active is clearly useful. nights_per_week is a whole number from 1 to 7; start low.
 - Never name a prescription-only ingredient.
 
@@ -1106,7 +1154,7 @@ function toResponse(out: FaceOutput | null, locks: Locks, stage: FaceStage) {
 // ---------------------------------------------------------------------------------------------
 
 /**
- * The free scan's answer (founder, Oct 26): a real Day 1 map. Every zone with its scores and note,
+ * The free scan's answer (founder, Oct 26): a real Day 1 map. Every zone with its scores, counts and note,
  * the model's summary and its tips (the free map is meant to be useful). No regions, report or
  * routine. `locked: true` marks it as the free scan: the 7-day check is what Skintel+ pays for.
  */
@@ -1115,7 +1163,9 @@ export function lockForFreeScan(body: ReturnType<typeof toResponse>) {
   return {
     quality: body.quality,
     locked: true,
-    zones: body.quality.ok ? zones.map((z) => ({ zone: z.zone, scores: z.scores, note: z.note })) : [],
+    zones: body.quality.ok
+      ? zones.map((z) => ({ zone: z.zone, scores: z.scores, ...(z.counts ? { counts: z.counts } : {}), note: z.note }))
+      : [],
     summary: body.summary,
     ...(body.quality.ok && body.tips?.length ? { tips: body.tips } : {}),
     disclaimer: body.disclaimer,

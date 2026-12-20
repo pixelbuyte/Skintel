@@ -58,7 +58,9 @@ public struct FaceCalibration: Sendable, Hashable {
     /// The four unlocks. `scansNeeded` is the count of counted scans.
     public enum Milestone: String, Sendable, Hashable, CaseIterable, Identifiable {
         case faceMap
-        case oilPattern
+        /// Day 3: where breakouts and clogged pores sit. Was the oil pattern, read from shine, until
+        /// the founder dropped shine (Dec 2026): a photo's shine shows the light, not the skin.
+        case breakoutPattern
         case rednessBaseline
         case fullReport
 
@@ -67,7 +69,7 @@ public struct FaceCalibration: Sendable, Hashable {
         public var scansNeeded: Int {
             switch self {
             case .faceMap: 1
-            case .oilPattern: 3
+            case .breakoutPattern: 3
             case .rednessBaseline: 5
             case .fullReport: 7
             }
@@ -83,7 +85,7 @@ public struct FaceCalibration: Sendable, Hashable {
         public var label: String {
             switch self {
             case .faceMap: "Face map"
-            case .oilPattern: "Oil pattern"
+            case .breakoutPattern: "Breakout pattern"
             case .rednessBaseline: "Redness baseline"
             case .fullReport: "Full report"
             }
@@ -117,6 +119,68 @@ public struct FaceCalibration: Sendable, Hashable {
         }
     }
 
+    /// Latest count against the first: fewer, about the same, or more.
+    public enum SpotTrend: String, Sendable, Hashable, CaseIterable {
+        case fewer, same, more
+
+        public var label: String {
+            switch self {
+            case .fewer: "Fewer"
+            case .same: "About the same"
+            case .more: "More"
+            }
+        }
+    }
+
+    /// One counted scan's total for some kinds: a bar in the week's spots chart.
+    public struct SpotPoint: Sendable, Hashable {
+        public let day: String
+        public let count: Int
+
+        public init(day: String, count: Int) {
+            self.day = day
+            self.count = count
+        }
+    }
+
+    /// Where breakouts and clogged pores sit across three or more scans (Day 3).
+    public struct BreakoutPattern: Sendable, Hashable {
+        public enum Area: String, Sendable, Hashable, CaseIterable {
+            /// Under two breakouts and clogged pores per scan, wherever they are.
+            case few
+            /// Forehead and nose hold at least half.
+            case tZone
+            /// The two cheeks hold at least half.
+            case cheeks
+            /// The chin holds at least half.
+            case chin
+            /// No area holds half.
+            case spread
+
+            public var label: String {
+                switch self {
+                case .few: "Few breakouts"
+                case .tZone: "T-zone"
+                case .cheeks: "Cheeks"
+                case .chin: "Chin and jaw"
+                case .spread: "All over"
+                }
+            }
+        }
+
+        public let area: Area
+        /// Zones that had any, most first (ties in zone order).
+        public let zones: [FaceZone]
+        /// Breakouts plus clogged pores per scan, averaged over the scans that carried counts.
+        public let perScan: Double
+
+        public init(area: Area, zones: [FaceZone], perScan: Double) {
+            self.area = area
+            self.zones = zones
+            self.perScan = perScan
+        }
+    }
+
     /// How much redness moves from scan to scan, from five or more scans.
     public enum RednessBaseline: String, Sendable, Hashable, CaseIterable {
         case steady, variable
@@ -136,11 +200,14 @@ public struct FaceCalibration: Sendable, Hashable {
     public static let noticeableFrom = 60
     /// A latest-minus-first change of at least this many points (either way) is a trend.
     public static let trendDelta = 10
-    /// Oil pattern (mean shine, 0-100): `oilHigh` is "shiny"; a T-zone pattern needs cheeks below
-    /// `oilTZoneCheekCeiling`; `oilLow` is "little shine". See `classifyOil(tZoneShine:cheekShine:)`.
-    public static let oilHigh = 50.0
-    public static let oilTZoneCheekCeiling = 35.0
-    public static let oilLow = 25.0
+    /// Breakout pattern: under this many breakouts and clogged pores per scan reads as `.few`.
+    public static let breakoutFewBelow = 2.0
+    /// Breakout pattern: the share of all of them an area needs to be where they sit.
+    public static let breakoutAreaShare = 0.5
+    /// A count trend needs a change of at least this many, and at least `spotTrendShare` of the
+    /// first count, so 1 → 2 is not "more" and 30 → 28 is not "fewer".
+    public static let spotTrendMinimum = 2
+    public static let spotTrendShare = 0.25
     /// Redness: population standard deviation at or above this is `.variable` (and, for the
     /// cheeks alone, `barrierSteady == false`).
     public static let rednessVariableFrom = 12.0
@@ -267,27 +334,81 @@ public struct FaceCalibration: Sendable, Hashable {
         return .same
     }
 
-    // MARK: Day 3: oil pattern
+    // MARK: Day 3: breakout pattern
 
-    /// Nil under three scans (or when too few scans carry the zones needed). Otherwise compares the
-    /// mean shine of forehead + nose with the mean of the cheeks, each averaged per scan first so
-    /// one sweaty morning does not decide it. Uses the report's vocabulary (`FaceReport.OilPattern`).
-    public var oilPattern: FaceReport.OilPattern? {
-        let needed = Milestone.oilPattern.scansNeeded
+    /// Nil under three scans, or when fewer than three counted scans carry counts. Otherwise adds up
+    /// breakouts and clogged pores per zone across those scans, so one bad morning does not decide
+    /// where they sit, and names the area holding at least half (`classifyBreakouts`).
+    public var breakoutPattern: BreakoutPattern? {
+        let needed = Milestone.breakoutPattern.scansNeeded
         guard scanCount >= needed else { return nil }
-        let tZone = scans.compactMap { meanScore(in: $0, zones: [.forehead, .nose], metric: .shine) }
-        let cheeks = scans.compactMap { meanScore(in: $0, zones: [.leftCheek, .rightCheek], metric: .shine) }
-        guard tZone.count >= needed, cheeks.count >= needed else { return nil }
-        return Self.classifyOil(tZoneShine: Self.mean(tZone), cheekShine: Self.mean(cheeks))
+        let counted = scans.filter { $0.result.hasCounts }
+        guard counted.count >= needed else { return nil }
+        var perZone: [FaceZone: Int] = [:]
+        for scan in counted {
+            for zone in scan.result.zones {
+                perZone[zone.zone, default: 0] += zone.spotCount(FaceSpotKind.blemishes) ?? 0
+            }
+        }
+        return Self.classifyBreakouts(perZone: perZone, scans: counted.count)
     }
 
-    /// T-zone at or above 50 with cheeks below 35 is `.combination`; both at or above 50 is
-    /// `.oily`; both below 25 is `.dry`; anything else `.normal` (shown as "Balanced").
-    public static func classifyOil(tZoneShine: Double, cheekShine: Double) -> FaceReport.OilPattern {
-        if tZoneShine >= oilHigh && cheekShine < oilTZoneCheekCeiling { return .combination }
-        if tZoneShine >= oilHigh && cheekShine >= oilHigh { return .oily }
-        if tZoneShine < oilLow && cheekShine < oilLow { return .dry }
-        return .normal
+    /// `.few` under two per scan; otherwise the chin, then the cheeks, then the T-zone, whichever
+    /// first holds at least half of the total; `.spread` when none does.
+    public static func classifyBreakouts(perZone: [FaceZone: Int], scans: Int) -> BreakoutPattern {
+        let total = perZone.values.reduce(0, +)
+        let perScan = scans > 0 ? Double(total) / Double(scans) : 0
+        let zones = FaceZone.allCases
+            .filter { perZone[$0, default: 0] > 0 }
+            .enumerated()
+            .sorted { a, b in
+                let (x, y) = (perZone[a.element, default: 0], perZone[b.element, default: 0])
+                return x != y ? x > y : a.offset < b.offset
+            }
+            .map(\.element)
+        guard perScan >= breakoutFewBelow, total > 0 else {
+            return BreakoutPattern(area: .few, zones: zones, perScan: perScan)
+        }
+        func share(_ list: [FaceZone]) -> Double {
+            Double(list.reduce(0) { $0 + perZone[$1, default: 0] }) / Double(total)
+        }
+        let area: BreakoutPattern.Area
+        if share([.chin]) >= breakoutAreaShare {
+            area = .chin
+        } else if share([.leftCheek, .rightCheek]) >= breakoutAreaShare {
+            area = .cheeks
+        } else if share([.forehead, .nose]) >= breakoutAreaShare {
+            area = .tZone
+        } else {
+            area = .spread
+        }
+        return BreakoutPattern(area: area, zones: zones, perScan: perScan)
+    }
+
+    // MARK: Counts across the week
+
+    /// Each counted scan's total for `kinds` that carries counts, oldest first.
+    public func spotSeries(_ kinds: Set<FaceSpotKind> = Set(FaceSpotKind.allCases)) -> [SpotPoint] {
+        scans.compactMap { scan in
+            guard scan.result.hasCounts else { return nil }
+            return SpotPoint(day: scan.day, count: scan.result.spotCount(kinds) ?? 0)
+        }
+    }
+
+    /// The latest count of `kinds` against the first; nil with fewer than two scans carrying counts.
+    public func spotTrend(_ kinds: Set<FaceSpotKind> = FaceSpotKind.blemishes) -> SpotTrend? {
+        let series = spotSeries(kinds)
+        guard series.count >= 2, let first = series.first?.count, let latest = series.last?.count else { return nil }
+        return Self.classifySpots(first: first, latest: latest)
+    }
+
+    /// A change of at least two, and at least a quarter of the first count, either way.
+    public static func classifySpots(first: Int, latest: Int) -> SpotTrend {
+        let needed = max(spotTrendMinimum, Int((Double(first) * spotTrendShare).rounded(.up)))
+        let delta = latest - first
+        if delta <= -needed { return .fewer }
+        if delta >= needed { return .more }
+        return .same
     }
 
     // MARK: Day 5: redness baseline and barrier

@@ -4,9 +4,12 @@ import SwiftUI
 /// The face map with the 7-day check (canvas screen 5), in the light chemist look: a porcelain
 /// hero with one map, the person's own Day 1 photo with the canonical mesh fitted over it, the
 /// zone glow and the AI's marked spots, or the turnable 3D model ("Photo · 3D"), both mirrored
-/// like a selfie; day buttons; rings; the insight; zones that open to their five readings; what
-/// Skinstel suggests; the person's goals with Ask; tonight's routine; the report; the history.
-/// Levels are words and glyphs, never raw scores or percentages (PRO-SPEC §6).
+/// like a selfie; day buttons; what the scan counted (breakouts, clogged pores, red and brown
+/// marks) against Day 1 with a bar per day; what changed since the scan before; rings; the
+/// insight; zones that open to their six readings; what Skinstel suggests; the person's goals
+/// with Ask; tonight's routine; the report; the history. Readings are words and glyphs, never
+/// raw scores or percentages (PRO-SPEC §6); counts are counts. No shine anywhere (founder,
+/// Dec 2026: a photo's shine shows the room's light, not the skin).
 ///
 /// With `onUnlock` (no Skintel+, e.g. the free scan's real Day 1 map), the week is locked: the
 /// rings card becomes the locked 7-day check, and the routine, the scan actions and Ask stay
@@ -58,6 +61,8 @@ struct FaceResultView: View {
             VStack(spacing: 0) {
                 hero
                 VStack(spacing: 14) {
+                    if let totals = spotTotals { spotsCard(totals) }
+                    if let since = changesSinceLast { changesCard(since.day, since.changes) }
                     if let onUnlock { lockedWeekCard(unlock: onUnlock) } else { ringsCard }
                     insightCard
                     zonesCard
@@ -213,7 +218,10 @@ struct FaceResultView: View {
         let has = n <= scans.count
         let on = has && n - 1 == index
         let past = has && !on
-        return Button { selected = n - 1; Haptics.selection() } label: {
+        return Button {
+            withAnimation(SKAnimation.ios(0.3)) { selected = n - 1 }
+            Haptics.selection()
+        } label: {
             Text(unlock ? "\(n)◆" : "\(n)")
                 .font(SKFont.mono(13))
                 .foregroundStyle(on || past ? SKColor.cream : SKColor.muted)
@@ -237,34 +245,25 @@ struct FaceResultView: View {
         (.rightCheek, .trailing, 0.66), (.chin, .leading, 0.86),
     ]
 
-    /// What a zone shows: clear (every reading under "Some"), its strongest finding, or nothing read.
-    private enum Finding: Equatable {
-        case clear
-        case finding(FaceMetric, FaceCalibration.Band)
-        case notRead
-    }
-
-    /// Uses the zone's own top finding (ties go away from shine, which moves most with light), so
-    /// a calm zone reads "Clear" instead of whichever metric happened to be largest.
-    private func finding(_ zone: FaceZone, in result: FaceScanResult?) -> Finding {
-        guard let z = result?.zone(zone) else { return .notRead }
-        if z.isClear { return .clear }
-        guard let top = z.topFinding else { return .notRead }
-        return .finding(top.metric, FaceCalibration.band(top.score))
-    }
-
+    /// Each zone's label on the map: what was counted there first ("3 BREAKOUTS"), then "CLEAR",
+    /// then its strongest reading ("CLOGGED PORES · SOME"). A zone that was not read has none.
     private var labels: [FaceMeshLabel] {
         Self.zoneOrder.compactMap { item -> FaceMeshLabel? in
+            guard let z = entry?.result.zone(item.zone) else { return nil }
+            let band = z.topFinding.map { FaceCalibration.band($0.score) }
             let value: String
             let hot: Bool
-            switch finding(item.zone, in: entry?.result) {
-            case .notRead: return nil
-            case .clear:
+            if let top = FaceZoneWords.counted(z, limit: 1).first {
+                value = top.kind.phrase(top.count).uppercased()
+                hot = top.count >= 3 || band == .noticeable
+            } else if z.isClear {
                 value = "CLEAR"
                 hot = false
-            case .finding(let metric, let band):
-                value = "\(metric.label) · \(band.label)".uppercased()
+            } else if let top = z.topFinding, let band {
+                value = "\(top.metric.label) · \(band.label)".uppercased()
                 hot = band == .noticeable
+            } else {
+                return nil
             }
             return FaceMeshLabel(zone: item.zone, title: item.zone.label.uppercased(), value: value,
                                  side: item.side, y: item.y, hot: hot)
@@ -284,16 +283,15 @@ struct FaceResultView: View {
         .skCardShadow()
     }
 
-    /// The zone, its finding (glyph + words), and the AI's note for it (or the trend against
-    /// Day 1 when there is no note). A tap opens the five readings.
+    /// The zone, what was counted there or its finding (glyph + words), and the AI's note for it
+    /// (or the change since Day 1 when there is no note). A tap opens the six readings.
     private func zoneRow(_ zone: FaceZone) -> some View {
         let result = entry?.result
         let zoneResult = result?.zone(zone)
-        let found = finding(zone, in: result)
-        let trend = trendText(zone, metric: zoneResult?.topFinding?.metric)
+        let trend = zoneTrend(zone, metric: zoneResult?.topFinding?.metric)
         let note = zoneResult?.note
         let open = openZones.contains(zone)
-        let tag = findingTag(found)
+        let tag = zoneTag(zoneResult)
         return VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(SKAnimation.ios(0.3)) {
@@ -332,7 +330,7 @@ struct FaceResultView: View {
             .disabled(zoneResult == nil)
             .accessibilityElement(children: .combine)
             .accessibilityValue(zoneResult == nil ? "" : open ? "Open" : "Closed")
-            .accessibilityHint(zoneResult == nil ? "" : "Shows each reading for this zone")
+            .accessibilityHint(zoneResult == nil ? "" : "Shows what was counted and each reading for this zone")
 
             if open, let zoneResult {
                 readings(zoneResult, trend: note == nil ? nil : trend.text)
@@ -341,9 +339,18 @@ struct FaceResultView: View {
         }
     }
 
-    /// Five small bars, one per reading, each with a glyph and a word. Never a number.
+    /// What was counted in the zone, then six small bars, one per reading, each with a glyph and
+    /// a word. Never a score.
     private func readings(_ zone: FaceZoneResult, trend: String?) -> some View {
         VStack(alignment: .leading, spacing: SKSpace.sm) {
+            if !zone.counts.isEmpty {
+                let counted = FaceZoneWords.counted(zone, limit: FaceSpotKind.allCases.count)
+                Text(counted.isEmpty ? "Counted here: none"
+                                     : "Counted here: " + counted.map { $0.kind.phrase($0.count) }.joined(separator: ", "))
+                    .font(SKFont.sans(13, weight: .medium, relativeTo: .footnote))
+                    .foregroundStyle(counted.isEmpty ? SKColor.goodFg : SKColor.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             ForEach(FaceMetric.allCases) { metric in
                 let band = zone.scores[metric].map { FaceCalibration.band($0) }
                 let word = bandWord(band)
@@ -395,15 +402,34 @@ struct FaceResultView: View {
         }
     }
 
-    /// The zone's headline: "Clear", or "Flat marks · Some".
-    private func findingTag(_ found: Finding) -> Word {
-        switch found {
-        case .clear: return Word(glyph: "checkmark.circle", text: "Clear", color: SKColor.goodFg)
-        case .notRead: return Word(glyph: "minus", text: "Not read", color: SKColor.muted)
-        case .finding(let metric, let band):
-            let word = bandWord(band)
-            return Word(glyph: word.glyph, text: "\(metric.label) · \(word.text)", color: word.color)
+    /// The zone's headline: what was counted ("3 breakouts · 1 red mark"), else "Clear", else its
+    /// strongest reading ("Clogged pores · Some"). A counted spot is never coloured as clear.
+    private func zoneTag(_ zone: FaceZoneResult?) -> Word {
+        guard let zone else { return Word(glyph: "minus", text: "Not read", color: SKColor.muted) }
+        let counted = FaceZoneWords.counted(zone, limit: 2)
+        let band = zone.topFinding.map { FaceCalibration.band($0.score) } ?? .clear
+        if !counted.isEmpty {
+            let word = bandWord(band == .clear ? .mild : band)
+            return Word(glyph: word.glyph, text: counted.map { $0.kind.phrase($0.count) }.joined(separator: " · "),
+                        color: word.color)
         }
+        if zone.isClear { return Word(glyph: "checkmark.circle", text: "Clear", color: SKColor.goodFg) }
+        guard let top = zone.topFinding else { return Word(glyph: "minus", text: "Not read", color: SKColor.muted) }
+        let word = bandWord(FaceCalibration.band(top.score))
+        return Word(glyph: word.glyph, text: "\(top.metric.label) · \(word.text)", color: word.color)
+    }
+
+    /// The zone against Day 1: by count when both reads counted it ("2 fewer spots than Day 1"),
+    /// else by band.
+    private func zoneTrend(_ zone: FaceZone, metric: FaceMetric?) -> (text: String, calmer: Bool) {
+        if index > 0, let then = scans.first?.result.zone(zone)?.spotCount(),
+           let now = entry?.result.zone(zone)?.spotCount() {
+            let delta = now - then
+            if delta < 0 { return ("\(-delta) fewer \(delta == -1 ? "spot" : "spots") than Day 1", true) }
+            if delta > 0 { return ("\(delta) more \(delta == 1 ? "spot" : "spots") than Day 1", false) }
+            return ("Same count as Day 1", false)
+        }
+        return trendText(zone, metric: metric)
     }
 
     /// The selected scan against Day 1, by band so it never implies more precision than it has.
@@ -464,7 +490,7 @@ struct FaceResultView: View {
         }
     }
 
-    /// "Nose & T-zone · Shine", from what the tip links to.
+    /// "Chin · Breakouts", from what the tip links to.
     private static func tipSubject(_ tip: FaceTip) -> String? {
         let parts = [tip.zone?.label, tip.metric?.label].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
@@ -538,10 +564,19 @@ struct FaceResultView: View {
         .accessibilityLabel(label)
     }
 
-    /// What the map shows for a goal's reading, in words: "Shine: Some on your nose". Nil when the
-    /// goal is not about one reading, or the selected scan did not read it.
+    /// What the map shows for a goal, in words: by count when the scan counted it ("Breakouts: 3,
+    /// most on your chin"), else by reading ("Redness: Some on your nose"). Nil when the goal is
+    /// not about one reading, or the selected scan did not read it.
     private func mapLine(for goal: FaceGoal) -> String? {
         guard let metric = goal.metric, let result = entry?.result else { return nil }
+        let kinds = Set(FaceSpotKind.allCases.filter { $0.metric == metric })
+        if !kinds.isEmpty, let total = result.spotCount(kinds) {
+            guard total > 0 else { return "\(metric.label): none counted on your map" }
+            let pattern = FaceCalibration.classifyBreakouts(perZone: FaceZoneWords.perZone(result, kinds), scans: 1)
+            guard let top = pattern.zones.first else { return "\(metric.label): \(total)" }
+            return pattern.zones.count == 1 ? "\(metric.label): \(total), all on \(Self.place(top))"
+                                            : "\(metric.label): \(total), most on \(Self.place(top))"
+        }
         var read = false
         var showing: [(zone: FaceZone, score: Int)] = []
         for item in Self.zoneOrder {
@@ -576,7 +611,7 @@ struct FaceResultView: View {
 
     private var rings: [Ring] {
         [Ring(milestone: .faceMap, color: SKColor.ink, radius: 58),
-         Ring(milestone: .oilPattern, color: SKColor.primary, radius: 46),
+         Ring(milestone: .breakoutPattern, color: SKColor.primary, radius: 46),
          Ring(milestone: .rednessBaseline, color: FaceScanColor.ringThree, radius: 34),
          Ring(milestone: .fullReport, color: SKColor.goodFg, radius: 22)]
     }
@@ -675,17 +710,66 @@ struct FaceResultView: View {
             }
             return ("DAY 5 · REDNESS BASELINE", redness == .steady ? "Your redness stays steady." : "Your redness comes and goes.", body)
         }
-        if count >= 3, calibration.isUnlocked(.oilPattern), let oil = calibration.oilPattern {
-            let title: String = switch oil {
-            case .combination: "Shine sits on your T-zone."
-            case .oily: "Shine shows all over."
-            case .dry: "Your skin stays matte."
-            case .normal, .unknown: "Your shine is balanced."
-            }
-            return ("DAY 3 · OIL PATTERN", title, "Across three scans your pattern reads as \(oil.label.lowercased()). \(summary)")
+        if count >= 3, calibration.isUnlocked(.breakoutPattern), let pattern = calibration.breakoutPattern {
+            return ("DAY 3 · BREAKOUT PATTERN", Self.patternTitle(pattern),
+                    [patternBody(pattern), summary].filter { !$0.isEmpty }.joined(separator: " "))
         }
-        if count == 1 { return ("DAY 1 · FACE MAP", "Your first map is ready.", summary) }
-        return ("DAY \(count) · DAILY READ", "Day \(count) of your week.", summary)
+        if count == 1 { return ("DAY 1 · FACE MAP", spotsHeadline ?? "Your first map is ready.", summary) }
+        return ("DAY \(count) · DAILY READ", sinceDay1Headline ?? "Day \(count) of your week.", summary)
+    }
+
+    /// Day 1's title from what was counted: "3 breakouts, most on your chin."
+    private var spotsHeadline: String? {
+        guard let result = entry?.result, result.hasCounts else { return nil }
+        let raised = result.spotCount([.raisedBlemish]) ?? 0
+        let clogged = result.spotCount([.cloggedPore]) ?? 0
+        guard raised + clogged > 0 else { return "No breakouts showing." }
+        let kind: FaceSpotKind = raised > 0 ? .raisedBlemish : .cloggedPore
+        let zones = FaceCalibration.classifyBreakouts(perZone: FaceZoneWords.perZone(result, [kind]), scans: 1).zones
+        let lead = kind.phrase(kind == .raisedBlemish ? raised : clogged)
+        guard let top = zones.first else { return "\(lead)." }
+        return zones.count == 1 ? "\(lead), all on \(Self.place(top))." : "\(lead), most on \(Self.place(top))."
+    }
+
+    /// A daily read's title against Day 1, from breakouts and clogged pores together.
+    private var sinceDay1Headline: String? {
+        guard index > 0, let first = scans.first?.result.spotCount(FaceSpotKind.blemishes),
+              let now = entry?.result.spotCount(FaceSpotKind.blemishes) else { return nil }
+        switch FaceCalibration.classifySpots(first: first, latest: now) {
+        case .fewer: return "Fewer breakouts than Day 1."
+        case .same: return "About the same as Day 1."
+        case .more: return "More breakouts than Day 1."
+        }
+    }
+
+    private static func patternTitle(_ pattern: FaceCalibration.BreakoutPattern) -> String {
+        switch pattern.area {
+        case .few: "Few breakouts so far."
+        case .chin: "Breakouts sit on your chin."
+        case .cheeks: "Breakouts sit on your cheeks."
+        case .tZone: "Breakouts sit on your T-zone."
+        case .spread: "Breakouts are spread out."
+        }
+    }
+
+    /// "Across three scans, most of your breakouts and clogged pores were on your chin and jaw."
+    private func patternBody(_ pattern: FaceCalibration.BreakoutPattern) -> String {
+        let counted = calibration.spotSeries().count
+        let across = "Across \(counted) scans"
+        switch pattern.area {
+        case .few:
+            return "\(across) you had under two breakouts or clogged pores a day."
+        case .chin, .cheeks, .tZone:
+            let place: String = switch pattern.area {
+            case .chin: "your chin and jaw"
+            case .cheeks: "your cheeks"
+            default: "your forehead and nose"
+            }
+            return "\(across), most of your breakouts and clogged pores were on \(place)."
+        case .spread:
+            guard let top = pattern.zones.first else { return "\(across), they were spread across your face." }
+            return "\(across), they were spread across your face, with the most on \(Self.place(top))."
+        }
     }
 
     private var insightCard: some View {
@@ -695,6 +779,198 @@ struct FaceResultView: View {
                 Text(insight.body.isEmpty ? "No read for this day." : insight.body)
                     .font(SKFont.sans(15, relativeTo: .body)).foregroundStyle(SKColor.ink)
                     .fixedSize(horizontal: false, vertical: true)
+                // Where breakouts sit is the question Skinstel is built for: what they share.
+                if askable, index >= 2, let pattern = calibration.breakoutPattern, pattern.area != .few {
+                    askChip("Ask what links these", label: "Ask Skinstel what links breakouts in this area") {
+                        onAsk?(Self.patternQuestion(pattern))
+                    }
+                    .padding(.top, SKSpace.xs)
+                }
+            }
+        }
+    }
+
+    /// The question Ask opens with from the breakout pattern.
+    private static func patternQuestion(_ pattern: FaceCalibration.BreakoutPattern) -> String {
+        let place: String = switch pattern.area {
+        case .chin: "on my chin and jaw"
+        case .cheeks: "on my cheeks"
+        case .tZone: "on my forehead and nose"
+        case .spread, .few: "across my face"
+        }
+        return "Most of my breakouts sit \(place). What in my products or habits could they share, going by my face scan?"
+    }
+
+    // MARK: Spots
+
+    /// The selected scan's total per kind (nil for a kind it did not count), or nil when it carries
+    /// no counts at all (reads from before Dec 2026).
+    private var spotTotals: [FaceSpotKind: Int?]? {
+        guard let result = entry?.result, result.hasCounts else { return nil }
+        var out: [FaceSpotKind: Int?] = [:]
+        for kind in FaceSpotKind.allCases { out[kind] = result.spotCount([kind]) }
+        return out
+    }
+
+    /// The change in one kind since Day 1, when the selected scan is a later one and both counted it.
+    private func sinceDay1(_ kind: FaceSpotKind) -> Int? {
+        guard index > 0, let then = scans.first?.result.spotCount([kind]),
+              let now = entry?.result.spotCount([kind]) else { return nil }
+        return now - then
+    }
+
+    /// Where the selected scan's breakouts and clogged pores sit, saying what it counts so it never
+    /// reads against a title about breakouts alone: "Breakouts and clogged pores: most on your
+    /// nose, then your chin."
+    private var spotsWhere: String? {
+        guard let result = entry?.result, result.hasCounts else { return nil }
+        let zones = FaceCalibration.classifyBreakouts(perZone: FaceZoneWords.perZone(result, FaceSpotKind.blemishes), scans: 1).zones
+        guard let first = zones.first else { return "No breakouts or clogged pores counted." }
+        guard zones.count > 1 else { return "Breakouts and clogged pores: all on \(Self.place(first))." }
+        return "Breakouts and clogged pores: most on \(Self.place(first)), then \(Self.place(zones[1]))."
+    }
+
+    /// What the scan counted: four tiles with their change since Day 1 (arrow, word and colour),
+    /// where breakouts sit, and the week's breakouts and clogged pores, a bar per scan.
+    private func spotsCard(_ totals: [FaceSpotKind: Int?]) -> some View {
+        SKCard {
+            VStack(alignment: .leading, spacing: SKSpace.md) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("COUNTED ON DAY \(index + 1)").font(SKFont.label).tracking(1).foregroundStyle(SKColor.primary)
+                    Spacer(minLength: SKSpace.sm)
+                    if index > 0 { Text("vs Day 1").font(SKFont.caption).foregroundStyle(SKColor.muted) }
+                }
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: SKSpace.sm), GridItem(.flexible(), spacing: SKSpace.sm)],
+                          spacing: SKSpace.sm) {
+                    ForEach(FaceSpotKind.allCases) { kind in
+                        spotTile(kind, count: totals[kind] ?? nil)
+                    }
+                }
+                if let line = spotsWhere {
+                    Text(line).font(SKFont.secondary).foregroundStyle(SKColor.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                let series = calibration.spotSeries(FaceSpotKind.blemishes)
+                if series.count >= 2 { weekBars(series) }
+            }
+        }
+    }
+
+    private func spotTile(_ kind: FaceSpotKind, count: Int?) -> some View {
+        let delta = sinceDay1(kind)
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(count.map { "\($0)" } ?? "–")
+                .font(SKFont.stat).foregroundStyle(SKColor.ink)
+                .contentTransition(.numericText())
+            Text(kind.label).font(SKFont.sans(13, weight: .medium, relativeTo: .footnote)).foregroundStyle(SKColor.muted)
+            if let delta {
+                HStack(spacing: 4) {
+                    Image(systemName: delta < 0 ? "arrow.down" : delta > 0 ? "arrow.up" : "equal")
+                        .font(.system(size: 10, weight: .bold))
+                    Text(delta < 0 ? "\(-delta) fewer" : delta > 0 ? "\(delta) more" : "Same")
+                        .font(SKFont.sans(12, weight: .semibold, relativeTo: .caption))
+                }
+                .foregroundStyle(delta < 0 ? SKColor.goodFg : delta > 0 ? SKColor.cautionFg : SKColor.muted)
+            }
+        }
+        .padding(SKSpace.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(SKColor.bg, in: RoundedRectangle(cornerRadius: SKRadius.tile, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: SKRadius.tile, style: .continuous).stroke(SKColor.line, lineWidth: 1))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(kind.label)
+        .accessibilityValue(Self.spoken(count: count, delta: delta))
+    }
+
+    /// "3, 2 fewer than Day 1", "not counted".
+    private static func spoken(count: Int?, delta: Int?) -> String {
+        var parts: [String] = [count.map { "\($0)" } ?? "not counted"]
+        if let delta {
+            parts.append(delta < 0 ? "\(-delta) fewer than Day 1" : delta > 0 ? "\(delta) more than Day 1" : "same as Day 1")
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    /// Breakouts and clogged pores per counted scan, the selected day in ink. Days the scan did not
+    /// count are left out, never drawn as zero.
+    private func weekBars(_ series: [FaceCalibration.SpotPoint]) -> some View {
+        let top = max(series.map(\.count).max() ?? 0, 1)
+        let selectedDay = entry?.day
+        return VStack(alignment: .leading, spacing: SKSpace.xs) {
+            Text("BREAKOUTS + CLOGGED PORES, BY SCAN").font(SKFont.label).tracking(1).foregroundStyle(SKColor.muted)
+            HStack(alignment: .bottom, spacing: SKSpace.sm) {
+                ForEach(Array(series.enumerated()), id: \.offset) { _, point in
+                    let on = point.day == selectedDay
+                    VStack(spacing: 3) {
+                        Text("\(point.count)").font(SKFont.dataSmall).foregroundStyle(on ? SKColor.ink : SKColor.muted)
+                        // Bars start at zero; a count of 0 is a hairline on the baseline, not a short bar.
+                        RoundedRectangle(cornerRadius: point.count == 0 ? 1 : 3, style: .continuous)
+                            .fill(point.count == 0 ? SKColor.muted : on ? SKColor.ink : SKColor.primary)
+                            .frame(height: point.count == 0 ? 2 : max(3, 52 * CGFloat(point.count) / CGFloat(top)))
+                        Text("D\(dayNumber(of: point.day))").font(SKFont.label).fontWeight(on ? .bold : .regular)
+                            .foregroundStyle(on ? SKColor.ink : SKColor.muted)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(height: 92, alignment: .bottom)
+            .animation(SKAnimation.ios(0.4), value: selectedDay)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Breakouts and clogged pores by scan")
+        .accessibilityValue(series.map { "Day \(dayNumber(of: $0.day)): \($0.count)" }.joined(separator: ", "))
+    }
+
+    /// The week's day number (1...7) of a counted scan's day key.
+    private func dayNumber(of day: String) -> Int {
+        (scans.firstIndex { $0.day == day } ?? 0) + 1
+    }
+
+    // MARK: Since the scan before
+
+    /// The selected scan's counts against the scan before it; nil on Day 1, or when either has none.
+    private var changesSinceLast: (day: Int, changes: [FaceSpotChange])? {
+        guard index > 0, let now = entry?.result, now.hasCounts else { return nil }
+        let before = scans[index - 1].result
+        guard before.hasCounts else { return nil }
+        return (index, now.spotChanges(since: before))
+    }
+
+    private func changesCard(_ day: Int, _ changes: [FaceSpotChange]) -> some View {
+        SKCard {
+            VStack(alignment: .leading, spacing: SKSpace.md) {
+                Text("SINCE DAY \(day)").font(SKFont.label).tracking(1).foregroundStyle(SKColor.primary)
+                if changes.isEmpty {
+                    HStack(spacing: SKSpace.sm) {
+                        Image(systemName: "equal.circle").font(.system(size: 15, weight: .semibold)).accessibilityHidden(true)
+                        Text("No change in what was counted since Day \(day).")
+                            .font(SKFont.sans(15, relativeTo: .body))
+                    }
+                    .foregroundStyle(SKColor.ink)
+                }
+                ForEach(Array(changes.prefix(4).enumerated()), id: \.offset) { _, change in
+                    let fewer = change.delta < 0
+                    HStack(spacing: SKSpace.md) {
+                        Image(systemName: fewer ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(fewer ? SKColor.goodFg : SKColor.cautionFg)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(change.phrase).font(SKFont.sans(15, weight: .semibold, relativeTo: .body)).foregroundStyle(SKColor.ink)
+                            Text("\(change.zone.label) · \(change.before) → \(change.after)")
+                                .font(SKFont.caption).foregroundStyle(SKColor.muted)
+                        }
+                        Spacer(minLength: SKSpace.sm)
+                        Text(fewer ? "Fewer" : "More")
+                            .font(SKFont.sans(13, weight: .semibold, relativeTo: .footnote))
+                            .foregroundStyle(fewer ? SKColor.goodFg : SKColor.cautionFg)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                if changes.count > 4 {
+                    Text("And \(changes.count - 4) smaller \(changes.count - 4 == 1 ? "change" : "changes").")
+                        .font(SKFont.caption).foregroundStyle(SKColor.muted)
+                }
             }
         }
     }
@@ -705,10 +981,17 @@ struct FaceResultView: View {
         SKCard {
             VStack(alignment: .leading, spacing: 10) {
                 Text("YOUR SKIN REPORT").font(SKFont.label).foregroundStyle(SKColor.muted)
-                reportRow("Oil pattern", report.oilPattern.label)
+                if let trend = calibration.spotTrend() { reportRow("Breakouts", trend.label) }
+                if let pattern = calibration.breakoutPattern { reportRow("Where they sit", pattern.area.label) }
+                if let pores = calibration.spotTrend([.cloggedPore]) { reportRow("Clogged pores", pores.label) }
+                reportRow("Marks", report.marks.label)
                 reportRow("Redness", report.redness.label)
                 reportRow("Barrier", report.barrier.label)
-                reportRow("Marks", report.marks.label)
+                if report.oilPattern != .unknown {
+                    reportRow("Skin type", report.oilPattern.label)
+                    Text("Skin type comes from your answers, not the photos.")
+                        .font(SKFont.caption).foregroundStyle(SKColor.muted)
+                }
                 if let active = report.suggestedActive {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Suggested active: \(active.name)").font(SKFont.sans(15, weight: .semibold, relativeTo: .body))

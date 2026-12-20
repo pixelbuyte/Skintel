@@ -129,10 +129,14 @@ struct FaceScanSummary {
         var id: FaceZone { zone }
     }
 
-    /// Each zone's top finding in the screen's words: "Clear", or "Flat marks · Some".
+    /// Each zone in the screen's words: what was counted ("3 breakouts"), else "Clear", else its
+    /// top finding ("Marks · Some").
     static func zoneWords(_ result: FaceScanResult) -> [ZoneWords] {
         FaceZone.allCases.compactMap { (zone: FaceZone) -> ZoneWords? in
             guard let read = result.zone(zone) else { return nil }
+            if let top = FaceZoneWords.counted(read, limit: 1).first {
+                return ZoneWords(zone: zone, words: top.kind.phrase(top.count), isClear: false)
+            }
             if read.isClear { return ZoneWords(zone: zone, words: "Clear", isClear: true) }
             guard let top = read.topFinding else { return ZoneWords(zone: zone, words: "Not read", isClear: false) }
             return ZoneWords(zone: zone, words: "\(top.metric.label) · \(FaceCalibration.band(top.score).label)",

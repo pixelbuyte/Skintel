@@ -122,7 +122,7 @@ struct PaywallView: View {
         case .assistant: "Ask Skintel answers from your shelf, routine and check-ins, and adds products you mention to your shelf."
         case .general: "Unlimited scans, Triggers from your full history, and more."
         case .faceScan: faceMapReady
-            ? "Follow your face for 7 days: oil pattern, redness, what's changing, and a routine from your shelf."
+            ? "Follow your face for 7 days: how many breakouts, where they sit, what's changing, and a routine from your shelf."
             : "See what each area shows, follow it for 7 days and get a routine built from your shelf."
         }
     }
@@ -262,7 +262,7 @@ struct PaywallView: View {
     /// face map is free (one Day 1 map), so it is not sold here; the week is.
     private var faceScanRows: some View {
         VStack(spacing: 0) {
-            faceScanRow("7-day check: oil pattern, redness, what's changing")
+            faceScanRow("7-day check: breakouts counted, where they sit, what's changing")
             Rectangle().fill(SKColor.line).frame(height: 1).padding(.leading, 32)
             faceScanRow("Day 7 report and a routine from your shelf")
         }

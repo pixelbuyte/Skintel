@@ -91,8 +91,8 @@ public struct SkintelAPI: Sendable {
     /// is sent because it only lives on the device. `model` is a Skintel model name
     /// ("luna" or "sol"); the server maps it to a provider model and treats anything else as
     /// Luna. `face` means the person tagged their face scan: the server reads their newest stored
-    /// face-scan results (text only, never photos). `goals` are their face-scan goals ("Less
-    /// shine"). Both are left out of the body when unused. Throws `.proRequired` for free accounts
+    /// face-scan results (text only, never photos). `goals` are their face-scan goals ("Fewer
+    /// breakouts"). Both are left out of the body when unused. Throws `.proRequired` for free accounts
     /// and `.server(503, …)` while the model isn't configured.
     public func askAssistant(messages: [AssistantTurn], amRoutine: [String], pmRoutine: [String],
                              model: String = "luna", tagged: [String] = [],

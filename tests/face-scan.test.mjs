@@ -126,12 +126,12 @@ const modelCalls = () => calls.filter((c) => c.url === OPENROUTER).map((c) => JS
 const front = { role: 'front', base64: JPEG, mimeType: 'image/jpeg' };
 const dailyBody = (extra = {}) => ({ stage: 'daily', cycleId: 'cycle-1', day: 3, images: [front], ...extra });
 const goodZone = (zone, extra = {}) => ({
-  zone, scores: { redness: 30, shine: 40, raised_blemishes: 10, flat_marks: 5, texture: 20 }, note: 'Looks calm.', ...extra,
+  zone, scores: { redness: 30, raised_blemishes: 10, flat_marks: 5, texture: 20, pores: 35, dryness: 0 }, note: 'Looks calm.', ...extra,
 });
 const allZones = () => ['forehead', 'nose', 'left_cheek', 'right_cheek', 'chin'].map((z) => goodZone(z));
 const goodRead = (extra = {}) => ({ quality: { ok: true, issues: [] }, zones: allZones(), summary: 'Mostly calm.', ...extra });
 const goodReport = (extra = {}) => ({
-  summary: 'A steady cycle with a little shine.',
+  summary: 'A steady cycle with a few bumps on the chin.',
   report: {
     oil_pattern: 'combination', redness: 'steady', barrier: 'steady', marks: 'fading',
     suggested_active: { name: 'Azelaic acid', why: 'Evens the look of marks.', nights_per_week: 3 },
@@ -232,13 +232,14 @@ test('photo stages ignore answers, history, shelf and triggers entirely', async 
   assert(!sent.includes('nope'));
 });
 
-test('daily: flash model, ZDR + no-store routing, temperature 0, clamped scores, unknown keys dropped', async () => {
+test('daily: 3.8 Flash first, ZDR + no-store routing, temperature 0, clamped scores and counts, shine and unknown keys dropped', async () => {
   modelQueue.push({
     content: {
       quality: { ok: true, issues: ['blurry', 'made_up'] },
       zones: [
         goodZone('chin', {
-          scores: { redness: 140.6, shine: -5, raised_blemishes: '41.4', flat_marks: 'x', texture: 18, glow: 99 },
+          scores: { redness: 140.6, shine: 80, raised_blemishes: '41.4', flat_marks: 'x', texture: 18, glow: 99 },
+          counts: { raised_blemish: 3.4, clogged_pore: 99, red_mark: -2, brown_mark: 'x', uneven_texture: 4 },
           regions: [{ kind: 'raised_blemish', box: [0.1, 0.1, 0.1, 0.1] }],
           extra: 'dropped',
         }),
@@ -253,7 +254,7 @@ test('daily: flash model, ZDR + no-store routing, temperature 0, clamped scores,
   const result = await post(dailyBody());
   assert.equal(result.status, 200);
   const [body] = modelCalls();
-  assert.deepEqual(body.models, ['google/gemini-3.5-flash', 'google/gemini-3.1-flash-lite']);
+  assert.deepEqual(body.models, ['google/gemini-3.8-flash', 'google/gemini-3.5-flash', 'google/gemini-3.1-flash-lite']);
   assert.deepEqual(body.provider, { zdr: true, data_collection: 'deny' });
   assert.equal(body.temperature, 0);
   assert.deepEqual(body.response_format, { type: 'json_object' });
@@ -264,18 +265,21 @@ test('daily: flash model, ZDR + no-store routing, temperature 0, clamped scores,
   assert.deepEqual(result.body, {
     quality: { ok: true, issues: ['blurry'] },
     zones: [
-      { zone: 'chin', scores: { redness: 100, shine: 0, raised_blemishes: 41, texture: 18 }, note: 'Looks calm.' },
-      { zone: 'forehead', scores: { redness: 30, shine: 40, raised_blemishes: 10, flat_marks: 5, texture: 20 }, note: 'Looks calm.' },
+      {
+        zone: 'chin', scores: { redness: 100, raised_blemishes: 41, texture: 18 },
+        note: 'Looks calm.', counts: { raised_blemish: 3, clogged_pore: 30, red_mark: 0 },
+      },
+      { zone: 'forehead', scores: { redness: 30, raised_blemishes: 10, flat_marks: 5, texture: 20, pores: 35, dryness: 0 }, note: 'Looks calm.' },
     ],
     summary: 'Mostly calm.',
     disclaimer: 'A cosmetic read of a photo, not a diagnosis.',
   });
 });
 
-test('baseline and final: flash (medium reasoning on Day 1, high on Day 7), flash-lite fallback, regions clamped, malformed boxes dropped', async () => {
+test('baseline and final: Gemini 4 Hydrogen (medium reasoning on Day 1, high on Day 7), Flash fallbacks, regions clamped, malformed boxes dropped', async () => {
   for (const stage of ['baseline', 'final']) {
     modelQueue.push({
-      model: 'google/gemini-3.5-flash',
+      model: 'google/gemini-4-hydrogen',
       content: goodRead({
         zones: [goodZone('chin', {
           regions: [
@@ -292,7 +296,7 @@ test('baseline and final: flash (medium reasoning on Day 1, high on Day 7), flas
     const result = await post({ stage, cycleId: 'c1', day: stage === 'baseline' ? 1 : 7, images: [front] });
     assert.equal(result.status, 200);
     const body = modelCalls().at(-1);
-    assert.deepEqual(body.models, ['google/gemini-3.5-flash', 'google/gemini-3.1-flash-lite']);
+    assert.deepEqual(body.models, ['google/gemini-4-hydrogen', 'google/gemini-3.8-flash', 'google/gemini-3.5-flash']);
     assert.deepEqual(body.reasoning, { effort: stage === 'baseline' ? 'medium' : 'high' });
     assert.deepEqual(body.provider, { zdr: true, data_collection: 'deny' });
     assert.deepEqual(result.body.zones[0].regions, [
@@ -405,7 +409,7 @@ test('banned words in any inflection are caught; treatment, secure, curated and 
 });
 
 test('percentages and scores in text take the same retry-then-neutral path; ingredient strengths pass', async () => {
-  for (const text of ['Redness is down 20%.', 'About 72/100 overall.', 'A 30 percent drop.', 'Scored 88 out of 100.', 'Shine 12.5 %']) {
+  for (const text of ['Redness is down 20%.', 'About 72/100 overall.', 'A 30 percent drop.', 'Scored 88 out of 100.', 'Pores 12.5 %']) {
     usageRows = []; modelQueue.length = 0; calls.length = 0;
     modelQueue.push({ content: goodRead({ summary: text }) }, { content: goodRead({ summary: text }) });
     const result = await post(dailyBody());
@@ -629,7 +633,7 @@ test('report: flagged summary is replaced with the report-specific neutral line'
   assert.equal(result.body.summary, 'A cosmetic summary of your seven-day check.');
 });
 
-test('free account: one real Day 1 map per lifetime (scores, notes, summary; no regions, report or routine), then 402', async () => {
+test('free account: one real Day 1 map per lifetime (scores, counts, notes, summary; no regions, report or routine), then 402', async () => {
   tier = 'free'; status = 'none';
   const images = [
     { role: 'front', base64: JPEG, mimeType: 'image/jpeg' },
@@ -638,20 +642,28 @@ test('free account: one real Day 1 map per lifetime (scores, notes, summary; no 
     ...['forehead', 'nose', 'left_cheek', 'right_cheek', 'chin'].map((zone) => ({ role: 'zone', zone, base64: JPEG, mimeType: 'image/jpeg' })),
   ];
   const calm = { zone: 'left_cheek', scores: { redness: 5, shine: 10, raised_blemishes: 0, flat_marks: 0, texture: 12 }, note: 'Calm.' };
-  const chin = goodZone('chin', { note: 'A few raised blemishes along the jawline.', regions: [{ kind: 'raised_blemish', box: [0.42, 0.61, 0.08, 0.07] }] });
-  modelQueue.push({ content: goodRead({ zones: [chin, goodZone('nose'), calm], summary: 'Shine on the T-zone, a few blemishes on the chin.', routine: { am: ['Cleanser'], pm: ['Cleanser'], conflicts: [] } }) });
+  const chin = goodZone('chin', {
+    note: 'A few raised blemishes along the jawline.',
+    counts: { raised_blemish: 3, clogged_pore: 0, red_mark: 1, brown_mark: 0 },
+    regions: [{ kind: 'raised_blemish', box: [0.42, 0.61, 0.08, 0.07] }],
+  });
+  modelQueue.push({ content: goodRead({ zones: [chin, goodZone('nose'), calm], summary: 'Shine on the T-zone. A few blemishes on the chin.', routine: { am: ['Cleanser'], pm: ['Cleanser'], conflicts: [] } }) });
   const first = await post({ stage: 'baseline', cycleId: 'c1', day: 1, images });
   assert.equal(first.status, 200);
   assert.equal(first.body.locked, true);
   assert.equal(first.body.quality.ok, true);
-  // Every zone the model read, calm ones too, with its real scores and note.
+  // Every zone the model read, calm ones too, with its real scores, counts and note. Shine never
+  // reaches the person: not as a score, and not as a sentence of the summary.
   assert.deepEqual(first.body.zones, [
-    { zone: 'chin', scores: goodZone('chin').scores, note: 'A few raised blemishes along the jawline.' },
+    {
+      zone: 'chin', scores: goodZone('chin').scores, note: 'A few raised blemishes along the jawline.',
+      counts: { raised_blemish: 3, clogged_pore: 0, red_mark: 1, brown_mark: 0 },
+    },
     { zone: 'nose', scores: goodZone('nose').scores, note: 'Looks calm.' },
-    { zone: 'left_cheek', scores: calm.scores, note: 'Calm.' },
+    { zone: 'left_cheek', scores: { redness: 5, raised_blemishes: 0, flat_marks: 0, texture: 12 }, note: 'Calm.' },
   ]);
   for (const z of first.body.zones) assert.equal('regions' in z, false);
-  assert.equal(first.body.summary, 'Shine on the T-zone, a few blemishes on the chin.');
+  assert.equal(first.body.summary, 'A few blemishes on the chin.');
   assert.equal('report' in first.body, false);
   assert.equal('routine' in first.body, false);
   assert.equal(first.body.disclaimer, 'A cosmetic read of a photo, not a diagnosis.');
@@ -800,7 +812,7 @@ test('unreadable reads do not count toward the stage cap (a retake after a dim p
 
 // ---- Prompt anchors and notes (baseline, daily, final) ----
 
-test('prompt: score anchors match the app bands, notes name the most visible thing, summary names the top findings', async () => {
+test('prompt: score anchors match the app bands, counts per zone, shine never read, notes and summary name the useful findings', async () => {
   for (const stage of ['baseline', 'daily', 'final']) {
     usageRows = [];
     modelQueue.push({ content: goodRead() });
@@ -808,12 +820,42 @@ test('prompt: score anchors match the app bands, notes name the most visible thi
     const system = modelCalls().at(-1).messages[0].content;
     assert.match(system, /0-24 nothing, or barely visible; 25-59 visible on a close look; 60-100 easy to see at arm's length/, stage);
     assert.match(system, /Keep your scale steady/, stage);
-    assert.match(system, /name the most visible thing in that zone in plain cosmetic words/, stage);
-    assert.match(system, /A few small raised bumps near the jawline/, stage);
-    assert.match(system, /Do not default to shine/, stage);
+    assert.match(system, /give six integer scores/, stage);
+    assert.match(system, /pores \(clogged-looking pores/, stage);
+    assert.match(system, /dryness \(dry, flaky or rough-looking patches\)/, stage);
+    assert.match(system, /Never read shine, glow, oiliness or glare: they show the room's light, not the skin/, stage);
+    assert.doesNotMatch(system, /"shine": 0-100/, stage);
+    assert.match(system, /"counts": \{ "raised_blemish": 0-30, "clogged_pore": 0-30, "red_mark": 0-30, "brown_mark": 0-30 \}/, stage);
+    assert.match(system, /Count each spot once, in the zone it sits in/, stage);
+    assert.match(system, /name the most useful thing to know about that zone in plain cosmetic words, with how many where it helps/, stage);
+    assert.match(system, /Three small raised bumps near the jawline/, stage);
+    assert.match(system, /Never mention shine, glow or oiliness/, stage);
     assert.match(system, /If hair, glasses, a hand or shadow covers part of a zone, say so/, stage);
-    assert.match(system, /name the one or two most visible things across the whole face in words \(no numbers\), or say the skin looks clear and even overall/, stage);
+    assert.match(system, /name the one or two most visible things across the whole face, with how many and where when that helps/, stage);
   }
+});
+
+test('shine: a note or summary sentence about shine, glare or oiliness is dropped; the rest stays', async () => {
+  usageRows = [];
+  modelQueue.push({
+    content: goodRead({
+      zones: [
+        goodZone('nose', { note: 'Some shine down the centre of the nose.' }),
+        goodZone('chin', { note: 'Two raised bumps on the chin. The skin looks oily here.' }),
+      ],
+      summary: 'Glare across the forehead. Two raised bumps on the chin.',
+    }),
+  });
+  const result = await post(dailyBody());
+  assert.equal(result.status, 200);
+  assert.equal(modelCalls().length, 1);
+  assert.equal(result.body.zones[0].note, '');
+  assert.equal(result.body.zones[1].note, 'Two raised bumps on the chin.');
+  assert.equal(result.body.summary, 'Two raised bumps on the chin.');
+
+  usageRows = []; modelQueue.length = 0; calls.length = 0;
+  modelQueue.push({ content: goodRead({ summary: 'A little shine on the T-zone.' }) });
+  assert.equal((await post(dailyBody())).body.summary, 'A cosmetic read of how your skin looks in this photo.');
 });
 
 test('prompt: tips are asked for on baseline and final, never on daily; actives that need the locks are kept out', async () => {
@@ -827,7 +869,8 @@ test('prompt: tips are asked for on baseline and final, never on daily; actives 
     const system = await systemFor(stage);
     assert.match(system, /\nTIPS\n/, stage);
     assert.match(system, /"tips": \[ \{ "title": string, "why": string, "zone": "forehead"/, stage);
-    assert.match(system, /Blot, don't scrub, the T-zone/, stage);
+    assert.match(system, /Hands off the chin/, stage);
+    assert.doesNotMatch(system, /[Bb]lot/, stage);
     assert.match(system, /at most 60 characters/, stage);
     assert.match(system, /at most 160 characters/, stage);
     assert.match(system, /Never suggest medicine\. Never suggest retinol or any retinoid, or salicylic acid/, stage);
@@ -841,9 +884,9 @@ test('prompt: tips are asked for on baseline and final, never on daily; actives 
 // ---- Tips ----
 
 const goodTip = (extra = {}) => ({
-  title: "Blot, don't scrub, the T-zone",
-  why: 'There is some shine down your nose; a light gel moisturiser and blotting papers keep it down without drying the skin.',
-  zone: 'nose', metric: 'shine', ...extra,
+  title: 'Hands off the chin',
+  why: 'There are a few raised bumps on your chin; leaving them alone helps them settle without leaving marks.',
+  zone: 'chin', metric: 'raised_blemishes', ...extra,
 });
 const tipBody = (stage = 'baseline') => ({ stage, cycleId: 'c1', day: stage === 'baseline' ? 1 : 7, images: [front] });
 
@@ -922,7 +965,7 @@ test('tips: not an array, empty, or all invalid means no tips key at all (still 
 });
 
 test('tips: a banned word retries once, then the tip is dropped (not rewritten); the other tips stay', async () => {
-  const tips = [goodTip({ why: 'This will treat the shine on your nose.' }), goodTip({ title: 'Safe one', why: 'Keeps the skin comfortable.' })];
+  const tips = [goodTip({ why: 'This will treat the bumps on your chin.' }), goodTip({ title: 'Safe one', why: 'Keeps the skin comfortable.' })];
   modelQueue.push({ content: goodRead({ tips }) }, { content: goodRead({ tips }) });
   const result = await post(tipBody());
   assert.equal(modelCalls().length, 2);
@@ -951,14 +994,26 @@ test('tips: a banned word retries once, then the tip is dropped (not rewritten);
 
 test('tips: percentages and scores drop the tip; an ingredient strength passes', async () => {
   const tips = [
-    goodTip({ title: 'Shine is down 20%', why: 'Less shine than before on the nose.' }),
-    goodTip({ title: 'Try niacinamide', why: 'A 2% niacinamide serum can keep shine down.' }),
+    goodTip({ title: 'Bumps are down 20%', why: 'Fewer bumps than before on the chin.' }),
+    goodTip({ title: 'Try niacinamide', why: 'A 2% niacinamide serum can even out the look of marks.' }),
   ];
   modelQueue.push({ content: goodRead({ tips }) }, { content: goodRead({ tips }) });
   const result = await post(tipBody());
   assert.equal(modelCalls().length, 2);
   assert.match(modelCalls()[1].messages[1].content.at(-1).text, /no percentages or scores/);
   assert.deepEqual(result.body.tips.map((t) => t.title), ['Try niacinamide']);
+});
+
+test('tips: a tip about shine, blotting or oiliness is dropped silently (a photo shows the light, not oil)', async () => {
+  const tips = [
+    goodTip({ title: "Blot, don't scrub, the T-zone", why: 'There is some shine down your nose.', zone: 'nose', metric: 'shine' }),
+    goodTip({ title: 'A light gel moisturiser', why: 'Your T-zone looks oily by midday.' }),
+    goodTip({ title: 'Keep hands off bumps', why: 'Picking can leave marks that last longer.' }),
+  ];
+  modelQueue.push({ content: goodRead({ tips }) });
+  const result = await post(tipBody());
+  assert.equal(modelCalls().length, 1);
+  assert.deepEqual(result.body.tips, [{ title: 'Keep hands off bumps', why: 'Picking can leave marks that last longer.', zone: 'chin', metric: 'raised_blemishes' }]);
 });
 
 test('tips: medicine, doctors, retinoids and salicylic acid are dropped silently (photo stages never see the locks)', async () => {

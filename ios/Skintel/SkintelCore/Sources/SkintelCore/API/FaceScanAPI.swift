@@ -50,14 +50,15 @@ public struct FaceAnswers: Codable, Sendable, Hashable {
 
 /// What the person wants from their skin, asked in the questions (multi-select). Stored in
 /// `FaceAnswers.chips[FaceGoal.chipKey]` as the chip labels, like every other chip answer, so the
-/// report model reads plain words.
+/// report model reads plain words. "Less shine" is gone (founder, Dec 2026: the scan no longer
+/// reads shine); a saved "Less shine" is simply not a goal any more.
 public enum FaceGoal: String, Codable, Sendable, Hashable, CaseIterable, Identifiable {
-    case lessShine = "less_shine"
     case fewerBreakouts = "fewer_breakouts"
     case fadeMarks = "fade_marks"
     case calmerRedness = "calmer_redness"
-    case smootherTexture = "smoother_texture"
     case smallerPores = "smaller_pores"
+    case smootherTexture = "smoother_texture"
+    case lessDryness = "less_dryness"
     case moreGlow = "more_glow"
     case simplerRoutine = "simpler_routine"
     case justCurious = "just_curious"
@@ -68,12 +69,12 @@ public enum FaceGoal: String, Codable, Sendable, Hashable, CaseIterable, Identif
 
     public var label: String {
         switch self {
-        case .lessShine: "Less shine"
         case .fewerBreakouts: "Fewer breakouts"
         case .fadeMarks: "Fade marks"
         case .calmerRedness: "Calmer redness"
         case .smootherTexture: "Smoother texture"
         case .smallerPores: "Smaller-looking pores"
+        case .lessDryness: "Less dryness"
         case .moreGlow: "More glow"
         case .simplerRoutine: "A simpler routine"
         case .justCurious: "Just curious"
@@ -83,12 +84,12 @@ public enum FaceGoal: String, Codable, Sendable, Hashable, CaseIterable, Identif
     /// The question put in Ask's composer for this goal.
     public var askPrompt: String {
         switch self {
-        case .lessShine: "How do I get less shine, going by my face scan?"
         case .fewerBreakouts: "What would help with breakouts, going by my face scan?"
         case .fadeMarks: "How can I help my marks fade, going by my face scan?"
         case .calmerRedness: "How do I calm the redness my face scan shows?"
         case .smootherTexture: "How do I get smoother texture, going by my face scan?"
-        case .smallerPores: "How can my pores look smaller, going by my face scan?"
+        case .smallerPores: "How can my pores look smaller and less clogged, going by my face scan?"
+        case .lessDryness: "How do I ease the dry patches my face scan shows?"
         case .moreGlow: "How do I get more glow, going by my face scan?"
         case .simplerRoutine: "What is the simplest routine for the skin my face scan shows?"
         case .justCurious: Self.defaultAskPrompt
@@ -99,8 +100,9 @@ public enum FaceGoal: String, Codable, Sendable, Hashable, CaseIterable, Identif
     /// that are not about one metric.
     public var metric: FaceMetric? {
         switch self {
-        case .lessShine, .smallerPores: .shine
         case .fewerBreakouts: .raisedBlemishes
+        case .smallerPores: .pores
+        case .lessDryness: .dryness
         case .fadeMarks: .flatMarks
         case .calmerRedness: .redness
         case .smootherTexture: .texture
@@ -213,7 +215,7 @@ public struct FaceScanRequest: Codable, Sendable, Hashable {
     public var profile: [String: JSONValue]?
     public var shelf: [JSONValue]?
     public var triggers: [JSONValue]?
-    /// What the person wants to improve ("Less shine"), baseline and final only: the server
+    /// What the person wants to improve ("Fewer breakouts"), baseline and final only: the server
     /// orders the tips by it. Older servers ignore it.
     public var goals: [String]?
 
