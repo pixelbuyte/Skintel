@@ -67,8 +67,10 @@
     ctx.font = "400 11px 'JetBrains Mono'"; ctx.textBaseline = 'middle';
     for (const lb of o.labels || []) {
       const i = ANCH[lb.zone], ax = X[i], ay = Y[i], lead = lb.side === 'leading', lx = lead ? 16 : cw - 16, ly = ch * lb.y;
-      const ex = lead ? Math.min(ax - 14, lx + 96) : Math.max(ax + 14, lx - 96), a = lb.alpha == null ? 1 : lb.alpha;
-      ctx.strokeStyle = `rgba(${BG},${.45 * a})`; ctx.lineWidth = .8; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ex, ly); ctx.lineTo(lead ? lx + 82 : lx - 82, ly); ctx.stroke();
+      // The leader runs past the wider of the two lines, so a long value ("4 CLOGGED PORES") never sits under it.
+      const run = Math.max(82, Math.max(ctx.measureText(lb.title).width, ctx.measureText(lb.value).width) + 6);
+      const ex = lead ? Math.min(ax - 14, lx + run + 14) : Math.max(ax + 14, lx - run - 14), a = lb.alpha == null ? 1 : lb.alpha;
+      ctx.strokeStyle = `rgba(${BG},${.45 * a})`; ctx.lineWidth = .8; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ex, ly); ctx.lineTo(lead ? lx + run : lx - run, ly); ctx.stroke();
       ctx.fillStyle = `rgba(${BG},${a})`; ctx.beginPath(); ctx.arc(ax, ay, 2.6, 0, Math.PI * 2); ctx.fill();
       ctx.textAlign = lead ? 'left' : 'right';
       ctx.fillStyle = `rgba(${BG},${.92 * a})`; ctx.fillText(lb.title, lx, ly - 9);
