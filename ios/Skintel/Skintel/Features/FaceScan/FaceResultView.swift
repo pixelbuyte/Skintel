@@ -819,13 +819,15 @@ struct FaceResultView: View {
         return now - then
     }
 
-    /// Where the selected scan's breakouts and clogged pores sit: "Most on your chin, then your nose."
+    /// Where the selected scan's breakouts and clogged pores sit, saying what it counts so it never
+    /// reads against a title about breakouts alone: "Breakouts and clogged pores: most on your
+    /// nose, then your chin."
     private var spotsWhere: String? {
         guard let result = entry?.result, result.hasCounts else { return nil }
         let zones = FaceCalibration.classifyBreakouts(perZone: FaceZoneWords.perZone(result, FaceSpotKind.blemishes), scans: 1).zones
         guard let first = zones.first else { return "No breakouts or clogged pores counted." }
-        guard zones.count > 1 else { return "All on \(Self.place(first))." }
-        return "Most on \(Self.place(first)), then \(Self.place(zones[1]))."
+        guard zones.count > 1 else { return "Breakouts and clogged pores: all on \(Self.place(first))." }
+        return "Breakouts and clogged pores: most on \(Self.place(first)), then \(Self.place(zones[1]))."
     }
 
     /// What the scan counted: four tiles with their change since Day 1 (arrow, word and colour),
